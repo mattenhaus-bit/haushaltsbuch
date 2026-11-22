@@ -101,3 +101,61 @@ export function potStatus(pot: Pot, txs: Transaction[], upTo?: Month): PotStatus
   const paidOut = sum(rel.filter((t) => t.kind === 'expense'), (t) => t.amount);
   return { pot, paidIn, paidOut, balance: pot.openingBalance + paidIn - paidOut };
 }
+
+// ---------- Topf: Plan-Stand ----------
+export type PotLevel = 'full' | 'ok' | 'warn' | 'low';
+export interface PotPlan {
+  /** Betrag, den der Topf zur nächsten Fälligkeit braucht (= 100 %) */
+  target: Cents;
+  /** so viel sollte jetzt drin sein (Ansparplan, aber nie mehr als seit dem Start möglich war) */
+  soll?: Cents;
+  /** nächster Fälligkeitsmonat */
+  next?: Month;
+  /** voraussichtlicher Stand zur Fälligkeit, wenn alle Raten gezahlt werden */
+  forecast?: Cents;
+  /** voraussichtliche Lücke zur Fälligkeit (0 = reicht) */
+  shortfall: Cents;
+  /** Füllstand 0…1 (bezogen auf target) */
+  fill: number;
+  level: PotLevel;
+}
+
+const monthsBetween = (a: Month, b: Month) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12 + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+
+/**
+ * Wie voll ist ein Topf – und reicht das?
+ * Mit Fälligkeiten: 100 % = Betrag der nächsten Zahlung (Jahresbedarf ÷ Anzahl Fälligkeiten).
+ * „Soll jetzt“ wächst gleichmäßig von der letzten bis zur nächsten Fälligkeit – aber nie über das,
+ * was seit dem Start des Topfs mit der Monatsrate möglich war. Ein frisch angelegter Topf ist also
+ * nicht „hinter Plan“; reicht die Rate bis zur Fälligkeit nicht, wird die Lücke angezeigt.
+ * Ohne Fälligkeiten: 100 % = Jahresbedarf, Farbe nach Dritteln.
+ */
+export function potPlan(pot: Pot, balance: Cents, month: Month, opts: { paidThisMonth?: boolean } = {}): PotPlan {
+  const due = [...new Set(pot.dueMonths ?? [])].filter((m) => m >= 1 && m <= 12).sort((a, b) => a - b);
+  const cur = Number(month.slice(5, 7));
+  if (!due.length || pot.yearlyAmount <= 0) {
+    const target = Math.max(pot.yearlyAmount, 1);
+    const fill = Math.max(0, Math.min(1, balance / target));
+    const level: PotLevel = balance >= target && pot.yearlyAmount > 0 ? 'full' : fill >= 2 / 3 ? 'ok' : fill >= 1 / 3 ? 'warn' : 'low';
+    return { target: pot.yearlyAmount, fill, level, shortfall: 0 };
+  }
+  const target = Math.round(pot.yearlyAmount / due.length);
+  const rate = pot.monthlyRate ?? Math.round(pot.yearlyAmount / 12);
+  const nextNum = due.find((m) => m >= cur) ?? due[0] + 12;
+  // vorherige Fälligkeit (ggf. im Vorjahr)
+  const prev = nextNum > 12 ? due[due.length - 1] : (due.filter((m) => m < nextNum).pop() ?? due[due.length - 1] - 12);
+  const cycle = Math.max(1, nextNum - prev);
+  const toNext = nextNum - cur;
+  const planSoll = Math.round((target * Math.min(cycle, Math.max(0, cycle - toNext))) / cycle);
+  const paidRates = Math.max(0, monthsBetween(pot.start, month)) + (opts.paidThisMonth ? 1 : 0);
+  const possible = (pot.openingBalance ?? 0) + rate * paidRates;
+  const soll = Math.min(planSoll, possible);
+  // Raten bis einschließlich Fälligkeitsmonat (die Rate wird am Monatsanfang gebucht)
+  const forecast = balance + rate * (toNext + (opts.paidThisMonth ? 0 : 1));
+  const shortfall = Math.max(0, target - forecast);
+  const fill = Math.max(0, Math.min(1, balance / Math.max(target, 1)));
+  const ratio = soll > 0 ? balance / soll : 1;
+  let level: PotLevel = balance >= target ? 'full' : balance < 0 ? 'low' : ratio >= 0.9 ? 'ok' : ratio >= 0.6 ? 'warn' : 'low';
+  if (level === 'ok' && shortfall > target * 0.02) level = 'warn'; // Rate reicht bis zur Fälligkeit nicht ganz
+  return { target, soll, next: addMonths(month, toNext), forecast, shortfall, fill, level };
+}

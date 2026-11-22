@@ -26,7 +26,7 @@ Es gibt **keinen Server** und **keine Geheimnisse/Schlüssel** im Code. Die Fina
 - Kein `--force`-Push, keine Löschungen außerhalb des Repos.
 
 ## Teil 1: Hochladen & online stellen
-1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **50 Tests** in `src/` (Stand 20.11.2026, Version 0.6: Bedienung). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
+1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **56 Tests** in `src/` (Stand 22.11.2026, Version 0.7). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
 2. Git ist bereits initialisiert (Branch `main`). Datenschutz-Prüfung wie oben, dann erster Commit.
 3. Neues GitHub-Repository **`haushaltsbuch`** im Konto des Nutzers anlegen.
    - Hinweis: GitHub Pages ist im kostenlosen Konto nur für **öffentliche** Repositories verfügbar. Das ist hier unkritisch, weil keine Daten und keine Geheimnisse im Code sind. Falls der Nutzer ein Pro-Konto hat, geht auch privat. Im Zweifel den Nutzer fragen.
@@ -76,3 +76,10 @@ Gefundene Probleme **nicht selbst beheben**, sondern im Bericht beschreiben und 
 - Beschreibung und Einkauf: Vorschläge beim Tippen aus früheren Eingaben und Läden (`src/lib/suggest.ts`), Kategorie wird übernommen; beim Einkauf je Laden sichtbar und änderbar.
 - Töpfe: direkt aus der Monatsübersicht antippbar, gemeinsames `src/screens/PotSheet.tsx` mit „Topf beenden“ und „Topf löschen“; beendete Töpfe in „Mehr“ eingeklappt.
 - Neue Tests: `src/lib/suggest.test.ts`, Topf beenden/löschen in `src/lib/logic.test.ts`. Testdaten erfunden.
+
+## Version 0.7 (Stand 22.11.2026)
+
+- Fixkosten: Abbuchungstag einer Vorlage gilt ab dem laufenden Monat für alle offenen Monate (abgehakte, vergangene und von Hand geänderte Monate bleiben). Beim Bearbeiten eines einzelnen Monats fragt die App bei geändertem Datum bzw. Betrag „nur für diesen Monat“ oder „ab jetzt dauerhaft“ (Vorlage bzw. Preisänderung). `refreshOpenInstances` in `src/db/actions.ts`.
+- Töpfe als Füllstand-Ringe (`PotRing` in `src/components/Charts.tsx`, `potPlan` in `src/lib/calc.ts`): 100 % = nächste Zahlung, Strich = Soll laut Ansparplan, Farbe + Symbol + Text (voll / im Plan / knapp / hinter Plan), Hinweis bei voraussichtlicher Lücke bis zur Fälligkeit.
+- Monatsübersicht: die 6 teuersten Ausgaben des Monats (ohne Fixkosten und Excel-Abgleichsbuchungen).
+- Neue Tests in `src/lib/logic.test.ts` (Abbuchungstag, Topf-Füllstand). Testwerte erfunden.

@@ -194,7 +194,7 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
               </div>
             )}
           </div>
-          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.6</p>
+          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.7</p>
         </div>
       </div>
 

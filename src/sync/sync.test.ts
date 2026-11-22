@@ -249,7 +249,7 @@ describe('Synchronisation zwischen zwei Geräten', () => {
       const dev = await on(pc, async () => (await db.settings.get('deviceId'))!.value as string);
       const late = (await on(pc, expenses))[0];
       // simuliert: vor dem Upload gestempelt, aber erst danach gespeichert
-      await on(pc, () => db.transactions.put({ ...late, id: 'spaet', amount: 333, updatedAt: new Date(Date.parse(cursor) - 2000).toISOString(), deviceId: dev }));
+      await on(pc, () => db.transactions.put({ ...late, id: 'spaet', amount: 333, updatedAt: new Date(Date.parse(cursor) - 2500).toISOString(), deviceId: dev }));
       await on(pc, () => engine().syncOnce());
       await on(phone, () => engine().syncOnce());
       expect((await on(phone, expenses)).map((t) => t.amount).sort()).toEqual([300, 333]);

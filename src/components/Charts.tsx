@@ -353,3 +353,33 @@ export function Spark({ values, color }: { values: number[]; color: string }) {
     </svg>
   );
 }
+
+/**
+ * Füllstand-Ring für einen Topf: Bogen = Füllstand (100 % = nächste Zahlung),
+ * kleiner Strich = „Soll jetzt“ laut Ansparplan, Mitte = Prozent bzw. ✓ wenn voll.
+ */
+export function PotRing({ fill, soll, color, label, center, size = 48 }: { fill: number; soll?: number; color: string; label: string; center?: string; size?: number }) {
+  const r = 20, c = 2 * Math.PI * r;
+  const f = Math.max(0, Math.min(1, fill));
+  const full = f >= 1;
+  const tick = soll !== undefined && soll > 0 && soll < 1 ? soll : undefined;
+  const a = tick !== undefined ? tick * 2 * Math.PI - Math.PI / 2 : 0;
+  return (
+    <svg width={size} height={size} viewBox="0 0 48 48" role="img" aria-label={label} className="potring">
+      <circle cx="24" cy="24" r={r} fill="none" stroke="var(--surface-3)" strokeWidth="5" />
+      {f > 0 && (
+        <circle cx="24" cy="24" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap={full ? 'butt' : 'round'}
+          strokeDasharray={`${Math.max(f * c, 0.01)} ${c}`} transform="rotate(-90 24 24)" />
+      )}
+      {tick !== undefined && (
+        <line x1={24 + Math.cos(a) * 15.5} y1={24 + Math.sin(a) * 15.5} x2={24 + Math.cos(a) * 24.5} y2={24 + Math.sin(a) * 24.5}
+          stroke="var(--text)" strokeWidth="1.6" strokeLinecap="round" />
+      )}
+      {center !== undefined
+        ? <text x="24" y="24" textAnchor="middle" dominantBaseline="central" fontSize="15" fontWeight="800" fill="var(--text-2)">{center}</text>
+        : full
+        ? <path d="M16.5 24.5l5 5 10-11" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+        : <text x="24" y="24" textAnchor="middle" dominantBaseline="central" fontSize="11.5" fontWeight="800" fill="var(--text)">{Math.round(f * 100)}</text>}
+    </svg>
+  );
+}

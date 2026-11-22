@@ -1,14 +1,23 @@
 import { useMemo, useState } from 'react';
 import type { Transaction } from '../db/schema';
-import { planSuggestion, potStatus, rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
+import { planSuggestion, potPlan, potStatus, rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
+import { potTxId } from '../lib/recurring';
 import { addMonths, currentMonth, daysInMonth, dayLabel, monthLabel, monthShort, today, type Month } from '../lib/dates';
 import { euro, euroShort, type Cents } from '../lib/money';
 import { catColor, catIcon, catLabel, catTint, type AppData } from '../data';
-import { CumulativeArea, PlanActualBars, Ring, Spark } from '../components/Charts';
+import { CumulativeArea, PlanActualBars, PotRing, Ring, Spark } from '../components/Charts';
 import { MonthStrip } from '../components/Header';
 import { pressable } from '../components/ui';
 import type { EntryPreset } from '../App';
 import { KpiSheet, type KpiKind } from './KpiSheet';
+
+/** Topf-Ampel: Farbe immer zusammen mit Symbol und Text (nicht nur Farbe) */
+const POT_LEVEL = {
+  full: { color: 'var(--accent)', icon: '✓', text: 'voll' },
+  ok: { color: 'var(--pos)', icon: '●', text: 'im Plan' },
+  warn: { color: 'var(--warn)', icon: '▲', text: 'knapp' },
+  low: { color: 'var(--neg)', icon: '!', text: 'hinter Plan' }
+} as const;
 import { PotSheet } from './PotSheet';
 import type { Pot } from '../db/schema';
 
@@ -32,6 +41,11 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
   const [kpi, setKpi] = useState<KpiKind | null>(null);
   const [potEdit, setPotEdit] = useState<Pot | null>(null);
   const pl = monthShort(addMonths(month, -1));
+  // die teuersten Einzelausgaben des Monats (ohne Fixkosten und ohne Excel-Abgleichsbuchungen)
+  const topExpenses = useMemo(() => d.txs
+    .filter((t) => !t.deleted && t.kind === 'expense' && t.month === month && t.amount > 0 && !/^abgleich/i.test(t.text ?? ''))
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 6), [d.txs, month]);
   const hist = useMemo(() => Array.from({ length: 6 }, (_, i) => summarizeMonth(addMonths(month, i - 5), d.txs, d.budgetAcc)), [month, d]);
   const prev = hist[4];
   const last3 = hist.slice(2, 5).filter((h) => h.income || h.expenses || h.bills);
@@ -184,20 +198,50 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
           <div className="card">
             <h2>Tagesgeld & Töpfe <button className="btn sm" onClick={() => go('more')}>Alle Töpfe</button></h2>
             {tagesgeld?.floor !== undefined && (
-              <div className="pot"><div className="jar"><i style={{ height: '100%', background: 'linear-gradient(180deg,#9ec5f4,#2a78d6)' }} /></div><div><div className="title">Notgroschen</div><div className="small muted">fester Sockel</div></div><b className="num">{euro(tagesgeld.floor)}</b></div>
+              <div className="pot"><PotRing fill={1} color="var(--muted)" center="€" label="Notgroschen: fester Sockel" /><div><div className="title">Notgroschen</div><div className="small muted">fester Sockel</div></div><b className="num">{euro(tagesgeld.floor)}</b></div>
             )}
             {pots.map((p) => {
-              const fill = p.pot.yearlyAmount ? Math.max(0, Math.min(1, p.balance / p.pot.yearlyAmount)) : 0;
+              const plan = potPlan(p.pot, p.balance, month, { paidThisMonth: !!d.txs.find((t) => t.id === potTxId(p.pot.id, month))?.paid });
+              const lv = POT_LEVEL[plan.level];
+              const sollShare = plan.soll !== undefined && plan.target ? plan.soll / plan.target : undefined;
+              const nx = plan.next ? monthShort(plan.next) : '';
+              const info = plan.level === 'full'
+                ? `bereit für ${nx || 'die Zahlung'} (${euroShort(plan.target)})`
+                : plan.next === undefined
+                  ? `${Math.round(plan.fill * 100)} % vom Jahresbedarf ${euroShort(plan.target)}`
+                  : plan.shortfall > 0
+                    ? `${euroShort(plan.target)} fällig ${nx} · mit der Rate fehlen ca. ${euroShort(plan.shortfall)}`
+                    : `${euroShort(plan.target)} fällig ${nx}${plan.soll ? ` · Soll jetzt ${euroShort(plan.soll)}` : ''}`;
               return (
-                <div className="pot click" key={p.pot.id} {...pressable(() => setPotEdit(p.pot))} aria-label={`Topf ${p.pot.name} bearbeiten`}>
-                  <div className="jar"><i style={{ height: `${fill * 100}%` }} /></div>
-                  <div><div className="title">{p.pot.name}</div><div className="small muted">{Math.round(fill * 100)} % vom Jahresbedarf {euroShort(p.pot.yearlyAmount)}</div></div>
+                <div className="pot click" key={p.pot.id} {...pressable(() => setPotEdit(p.pot))} aria-label={`Topf ${p.pot.name}: ${lv.text}, ${euro(p.balance)} – bearbeiten`}>
+                  <PotRing fill={plan.fill} soll={sollShare} color={lv.color} label={`${Math.round(plan.fill * 100)} Prozent, ${lv.text}`} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="title">{p.pot.name} <span className={`potbadge ${plan.level}`}>{lv.icon} {lv.text}</span></div>
+                    <div className="small muted">{info}</div>
+                  </div>
                   <b className={`num ${p.balance < 0 ? 'neg' : ''}`}>{euro(p.balance)}</b>
                 </div>
               );
             })}
             <div className="pot" style={{ borderBottom: 0 }}><span /><b>Tagesgeld soll</b><b className="num">{euro((tagesgeld?.floor ?? 0) + potsTotal)}</b></div>
           </div>
+
+          {topExpenses.length > 0 && (
+            <div className="card flush">
+              <div className="h2" style={{ padding: '10px 0 0' }}>Die {topExpenses.length} teuersten Ausgaben <small>{monthShort(month)}</small></div>
+              {topExpenses.map((t, i) => (
+                <div className="row click topx" key={t.id} {...pressable(() => onEdit(t))}>
+                  <span className="rank num">{i + 1}</span>
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="title">{t.merchant ?? t.text ?? catLabel(d, t.categoryId)}</div>
+                    <div className="sub">{dayLabel(t.date)} · {catLabel(d, t.categoryId)}{t.potId ? ' · aus Topf' : ''}</div>
+                    <div className="topbar"><i style={{ width: `${Math.max(3, (t.amount / topExpenses[0].amount) * 100)}%`, background: catColor(d, t.categoryId) }} /></div>
+                  </div>
+                  <span className="amt num">{euro(t.amount)}</span>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="card flush">
             <div className="h2" style={{ padding: '10px 0 0' }}>Letzte Buchungen <button className="btn sm" onClick={() => go('tx')}>Alle</button></div>

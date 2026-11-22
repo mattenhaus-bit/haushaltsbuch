@@ -183,7 +183,7 @@ export async function mergeCategory(fromId: string, toId: string) {
 export async function saveRecurring(r: Partial<Recurring> & Pick<Recurring, 'name' | 'categoryId' | 'interval' | 'dueDay' | 'start' | 'prices'>) {
   const prev = r.id ? await db.recurring.get(r.id) : undefined;
   await db.recurring.put(await stamp<Recurring>({ ...prev, ...r } as Recurring));
-  await refreshOpenInstances(r.id);
+  await refreshOpenInstances(r.id, prev);
 }
 
 /** Preisänderung ab Monat: Historie bleibt, offene künftige Buchungen werden angepasst */
@@ -192,11 +192,16 @@ export async function changePrice(recId: string, from: Month, amount: Cents) {
   if (!r) return;
   const prices = r.prices.filter((p) => p.from !== from).concat({ from, amount });
   await db.recurring.put(await stamp({ ...r, prices }));
-  await refreshOpenInstances(recId);
+  await refreshOpenInstances(recId, r); // von Hand geänderte Monate (Datum/Betrag) bleiben
 }
 
-/** Offene (nicht abgehakte) Instanzen an geänderte Vorlage anpassen; nicht mehr fällige entfernen */
-async function refreshOpenInstances(recId?: string) {
+/**
+ * Offene (nicht abgehakte) Instanzen an geänderte Vorlage anpassen; nicht mehr fällige entfernen.
+ * Von Hand geänderte Monate bleiben erhalten: Ein Betrag, der vom bisherigen Vorlagenpreis abweicht,
+ * und ein Datum, das vom bisherigen Abbuchungstag abweicht, werden nicht überschrieben.
+ * Ein neuer Abbuchungstag gilt ab dem laufenden Monat.
+ */
+async function refreshOpenInstances(recId?: string, prev?: Recurring) {
   if (!recId) return;
   const r = await db.recurring.get(recId);
   if (!r) return;
@@ -206,9 +211,12 @@ async function refreshOpenInstances(recId?: string) {
     if (r.deleted || !isDue(r, t.month)) {
       await db.transactions.put(await stamp({ ...t, deleted: 1 }));
     } else {
-      const amount = priceFor(r, t.month);
-      if (amount !== t.amount || t.text !== r.name || t.categoryId !== r.categoryId)
-        await db.transactions.put(await stamp({ ...t, amount, text: r.name, categoryId: r.categoryId, date: dayInMonth(t.month, r.dueDay) }));
+      const amountManual = !!prev && t.amount !== priceFor(prev, t.month);
+      const dateManual = !!prev && t.date !== dayInMonth(t.month, prev.dueDay);
+      const amount = amountManual ? t.amount : priceFor(r, t.month);
+      const date = compareMonth(t.month, currentMonth()) >= 0 && !dateManual ? dayInMonth(t.month, r.dueDay) : t.date;
+      if (amount !== t.amount || t.text !== r.name || t.categoryId !== r.categoryId || date !== t.date)
+        await db.transactions.put(await stamp({ ...t, amount, text: r.name, categoryId: r.categoryId, date }));
     }
   }
 }

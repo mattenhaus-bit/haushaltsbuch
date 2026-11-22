@@ -6,8 +6,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseEuro } from './money';
 import { addMonths, budgetMonthForIncome, dayInMonth } from './dates';
 import { isDue, priceFor } from './recurring';
-import { summarizeMonth, potStatus, planSuggestion } from './calc';
-import { useTestDb, type Recurring } from '../db/schema';
+import { summarizeMonth, potStatus, planSuggestion, potPlan } from './calc';
+import { useTestDb, type Pot, type Recurring } from '../db/schema';
 import { seedIfEmpty } from '../db/seed';
 import * as A from '../db/actions';
 
@@ -226,5 +226,85 @@ describe('Monatsrechnung mit Datenbank (Beispieldaten)', () => {
     const t = (await db.transactions.toArray()).filter((x) => x.kind === 'expense' && !x.deleted);
     expect(t.length).toBe(1);
     expect(t[0].amount).toBe(1234);
+  });
+});
+
+describe('Abbuchungstag ändern', () => {
+  beforeEach(async () => {
+    useTestDb(`due-${Math.random()}`);
+    await seedIfEmpty();
+  });
+  it('gilt für offene Monate ab jetzt; abgehakte, vergangene und von Hand geänderte bleiben', async () => {
+    const { db } = await import('../db/schema');
+    await A.saveRecurring({ id: 'rec-abo', name: 'Abo', categoryId: 'bill-abos', interval: 'monthly', dueDay: 1, start: '2020-01', prices: [{ from: '2020-01', amount: 4999 }] });
+    for (const m of ['2020-05', '2030-01', '2030-02', '2030-03']) await A.ensureMonth(m);
+    await A.togglePaid('rec:rec-abo:2030-01');                                  // schon bezahlt
+    await A.updateTx('rec:rec-abo:2030-02', { date: '2030-02-12' });           // nur dieser Monat von Hand
+    const rec = (await db.recurring.get('rec-abo'))!;
+    await A.saveRecurring({ ...rec, dueDay: 7 });
+    const date = async (m: string) => (await db.transactions.get(`rec:rec-abo:${m}`))?.date;
+    expect(await date('2030-03')).toBe('2030-03-07'); // offen, künftig → neuer Tag
+    expect(await date('2030-01')).toBe('2030-01-01'); // abgehakt → unverändert
+    expect(await date('2030-02')).toBe('2030-02-12'); // von Hand → bleibt
+    expect([undefined, '2020-05-01']).toContain(await date('2020-05')); // Vergangenheit → bleibt (falls angelegt)
+    await A.ensureMonth('2030-04');
+    expect(await date('2030-04')).toBe('2030-04-07'); // neue Monate mit neuem Tag
+    await A.changePrice('rec-abo', '2030-03', 5999);  // Preisänderung setzt Handdaten nicht zurück
+    expect(await date('2030-02')).toBe('2030-02-12');
+  });
+
+  it('Betrag nur für diesen Monat + Abbuchungstag dauerhaft: beides bleibt erhalten', async () => {
+    const { db } = await import('../db/schema');
+    await A.saveRecurring({ id: 'rec-net', name: 'Netz', categoryId: 'bill-abos', interval: 'monthly', dueDay: 1, start: '2030-01', prices: [{ from: '2030-01', amount: 3333 }] });
+    await A.ensureMonth('2030-05');
+    await A.ensureMonth('2030-06');
+    // wie im Bearbeiten-Fenster: erst die Buchung speichern, dann die Vorlage ändern
+    await A.updateTx('rec:rec-net:2030-05', { amount: 4111, date: '2030-05-09' });
+    await A.saveRecurring({ ...(await db.recurring.get('rec-net'))!, dueDay: 9 });
+    const may = (await db.transactions.get('rec:rec-net:2030-05'))!;
+    const june = (await db.transactions.get('rec:rec-net:2030-06'))!;
+    expect(may.amount).toBe(4111);          // einmaliger Betrag bleibt
+    expect(may.date).toBe('2030-05-09');
+    expect(june.amount).toBe(3333);         // Folgemonat: Vorlagenpreis
+    expect(june.date).toBe('2030-06-09');   // … mit neuem Abbuchungstag
+    // Preisänderung dauerhaft: Monate mit Vorlagenpreis folgen, der Handbetrag bleibt
+    await A.changePrice('rec-net', '2030-05', 3555);
+    expect((await db.transactions.get('rec:rec-net:2030-05'))!.amount).toBe(4111);
+    expect((await db.transactions.get('rec:rec-net:2030-06'))!.amount).toBe(3555);
+  });
+});
+
+describe('Topf-Füllstand', () => {
+  const pot = (dueMonths: number[], yearlyAmount = 120000, start = '2029-01', openingBalance = 0) => ({ yearlyAmount, dueMonths, start, openingBalance } as Pot);
+  it('jährliche Fälligkeit: 100 % = Jahresbetrag, Soll wächst bis zur Fälligkeit', () => {
+    const p = potPlan(pot([10]), 10000, '2030-11', { paidThisMonth: true }); // einen Monat nach der Zahlung
+    expect(p.target).toBe(120000);
+    expect(p.soll).toBe(10000);
+    expect(p.next).toBe('2031-10');
+    expect(p.shortfall).toBe(0);
+    expect(p.level).toBe('ok');
+    expect(potPlan(pot([10]), 60000, '2030-09').level).toBe('low');   // kurz vor Fälligkeit nur halb voll
+    expect(potPlan(pot([10]), 120000, '2030-09').level).toBe('full');
+  });
+  it('neuer Topf ist nicht „hinter Plan“, zeigt aber eine Lücke, wenn die Rate nicht reicht', () => {
+    const fresh = potPlan(pot([9], 174000, '2030-11'), 0, '2030-11');   // Start Nov, fällig Sep, Rate 145 €
+    expect(fresh.soll).toBe(0);
+    expect(fresh.forecast).toBe(159500);                                 // 11 Raten Nov–Sep
+    expect(fresh.shortfall).toBe(14500);
+    expect(fresh.level).toBe('warn');
+    expect(potPlan(pot([9], 174000, '2030-11', 30000), 30000, '2030-11').level).toBe('ok'); // Anfangsbestand deckt die Lücke
+  });
+  it('zwei Fälligkeiten: 100 % = halber Jahresbetrag', () => {
+    const p = potPlan(pot([4, 10]), 30000, '2030-07', { paidThisMonth: true }); // Apr → Okt, 3 von 6 Monaten
+    expect(p.target).toBe(60000);
+    expect(p.soll).toBe(30000);
+    expect(p.level).toBe('ok');
+    expect(potPlan(pot([4, 10]), 20000, '2030-07', { paidThisMonth: true }).level).toBe('warn');  // 67 % vom Soll
+  });
+  it('ohne Fälligkeit: Drittel vom Jahresbedarf', () => {
+    expect(potPlan(pot([]), 30000, '2030-05').level).toBe('low');
+    expect(potPlan(pot([]), 50000, '2030-05').level).toBe('warn');
+    expect(potPlan(pot([]), 87000, '2030-05').level).toBe('ok');
+    expect(potPlan(pot([]), 120000, '2030-05').level).toBe('full');
   });
 });

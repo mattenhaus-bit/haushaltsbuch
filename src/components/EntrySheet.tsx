@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Transaction } from '../db/schema';
 import * as A from '../db/actions';
 import { addMonths, budgetMonthForIncome, monthLabel, today } from '../lib/dates';
+import { priceFor } from '../lib/recurring';
 import { centsToInput, euro, parseEuro } from '../lib/money';
 import { topCategories, type AppData } from '../data';
 import { CategoryPicker, Field, Sheet } from './ui';
@@ -73,6 +74,13 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
   const textHits = useMemo(() => (textFocus ? suggestTexts(text, history, d.merchants, 5) : []), [textFocus, text, history, d.merchants]);
   const isBill = edit?.kind === 'bill';
   const cents = parseEuro(amount);
+  // Fixkosten aus einer Vorlage: Änderung nur für diesen Monat oder dauerhaft?
+  const rec = isBill && edit?.recurringId ? d.recurring.find((r) => r.id === edit.recurringId) : undefined;
+  const day = Number(date.slice(8, 10));
+  const dayChanged = !!rec && !!date && day !== rec.dueDay;
+  const priceChanged = !!rec && cents !== null && cents !== priceFor(rec, edit!.month);
+  const [dayAll, setDayAll] = useState(false);
+  const [priceAll, setPriceAll] = useState(false);
 
   // Kategorie aus der Beschreibung ableiten (eigene frühere Buchungen, dann Läden-Regeln)
   useEffect(() => {
@@ -91,7 +99,16 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
     if (cents === null || cents === 0) return;
     if (edit) {
       await A.updateTx(edit.id, { amount: cents, categoryId: cat, text: text || undefined, date, ...(isBill ? {} : { potId: potId || undefined }) });
-      onDone('Gespeichert');
+      const notes: string[] = [];
+      if (rec && dayChanged && dayAll) {
+        await A.saveRecurring({ ...rec, dueDay: day });
+        notes.push(`Abbuchung ab jetzt am ${day}.`);
+      }
+      if (rec && priceChanged && priceAll) {
+        await A.changePrice(rec.id, edit.month, cents);
+        notes.push(`Betrag ab ${monthLabel(edit.month)} ${euro(cents)}`);
+      }
+      onDone(notes.length ? `Gespeichert · ${notes.join(' · ')}` : 'Gespeichert');
     } else {
       await A.addExpense({ amount: cents, categoryId: cat ?? 'exp-sonstiges', text, date, potId: potId || undefined });
       onDone(`${euro(cents)} gespeichert`);
@@ -133,6 +150,25 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
           </div>
         )}
       </div>
+      {rec && (
+        <div className="note recnote">
+          <div className="small muted">Vorlage „{rec.name}“: Abbuchung am {rec.dueDay}. · {euro(priceFor(rec, edit!.month))}</div>
+          {dayChanged && (
+            <fieldset className="choice">
+              <legend>Neues Datum ({day}.) gilt …</legend>
+              <label><input type="radio" checked={!dayAll} onChange={() => setDayAll(false)} /> nur für {monthLabel(edit!.month)}</label>
+              <label><input type="radio" checked={dayAll} onChange={() => setDayAll(true)} /> ab jetzt jeden Monat am {day}. (Vorlage ändern)</label>
+            </fieldset>
+          )}
+          {priceChanged && cents !== null && (
+            <fieldset className="choice">
+              <legend>Neuer Betrag ({euro(cents)}) gilt …</legend>
+              <label><input type="radio" checked={!priceAll} onChange={() => setPriceAll(false)} /> nur für {monthLabel(edit!.month)}</label>
+              <label><input type="radio" checked={priceAll} onChange={() => setPriceAll(true)} /> ab {monthLabel(edit!.month)} dauerhaft (Preisänderung)</label>
+            </fieldset>
+          )}
+        </div>
+      )}
       {potId && <div className="note">Wird aus dem Topf bezahlt und belastet den Monat nicht. Geld dafür vom Tagesgeld holen.</div>}
       <button className="btn primary block" disabled={cents === null || cents === 0}>Speichern</button>
     </form>
