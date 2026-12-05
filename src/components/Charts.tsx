@@ -178,7 +178,7 @@ export function PlanActualBars({ groups, height = 170 }: { groups: { label: stri
   const t = useTip();
   const max = niceMax(Math.max(1, ...groups.flatMap((g) => [g.plan, g.actual])) / 100) * 100;
   const [ref, W] = useWidth();
-  const H = height, B = 24, T = 20, L = 4;
+  const H = height, B = 24, T = 34, L = 4;
   const ih = H - B - T, gw = (W - L) / groups.length, bw = Math.min(42, gw * 0.3);
   const y = (v: number) => T + ih - (ih * Math.max(0, v)) / max;
   return (
@@ -187,18 +187,22 @@ export function PlanActualBars({ groups, height = 170 }: { groups: { label: stri
         <line className="gridline" x1={0} x2={W} y1={y(0)} y2={y(0)} />
         {groups.map((g, i) => {
           const cx = L + i * gw + gw / 2;
+          // Beschriftungen von Plan und Ist nicht übereinander legen
+          let yp = y(g.plan) - 5, ya = y(g.actual) - 5;
+          if (Math.abs(yp - ya) < 14) { if (yp <= ya) yp = ya - 14; else ya = yp - 14; }
           return (
             <g key={g.label} onPointerMove={(e) => t.show(e, <TipRows title={g.label} rows={[{ label: 'Plan', value: g.plan, color: 'var(--s-plan)' }, { label: 'Ist', value: g.actual, color: g.color }]} />)} onPointerLeave={t.hide}>
               <rect x={L + i * gw} y={T} width={gw} height={ih} fill="transparent" />
               <rect x={cx - bw - 1} y={y(g.plan)} width={bw} height={y(0) - y(g.plan)} rx="4" fill="var(--s-plan)" />
               <rect x={cx + 1} y={y(g.actual)} width={bw} height={y(0) - y(g.actual)} rx="4" fill={g.color} />
-              <text className="axis" x={cx + 1 + bw / 2} y={y(g.actual) - 5} textAnchor="middle" style={{ fill: 'var(--text-2)', fontWeight: 700 }}>{euroShort(g.actual)}</text>
+              <text className="axis" x={cx - 1 - bw / 2} y={yp} textAnchor="middle" style={{ fill: 'var(--muted)', fontWeight: 600 }}>{euroShort(g.plan)}</text>
+              <text className="axis" x={cx + 1 + bw / 2} y={ya} textAnchor="middle" style={{ fill: 'var(--text-2)', fontWeight: 700 }}>{euroShort(g.actual)}</text>
               <text className="axis" x={cx} y={H - 6} textAnchor="middle">{g.label}</text>
             </g>
           );
         })}
       </svg>
-      <div className="legend"><span><i style={{ background: 'var(--s-plan)' }} />Plan (Ø 3 Monate)</span><span><i style={{ background: 'var(--text-2)' }} />Ist (farbig je Bereich)</span></div>
+      <div className="legend"><span><i style={{ background: 'var(--s-plan)' }} />Plan = Ø der letzten 3 Monate (Wert grau)</span><span><i style={{ background: 'var(--text-2)' }} />Ist (farbig je Bereich)</span></div>
       {t.el}
     </div>
   );
@@ -358,7 +362,7 @@ export function Spark({ values, color }: { values: number[]; color: string }) {
  * Füllstand-Ring für einen Topf: Bogen = Füllstand (100 % = nächste Zahlung),
  * kleiner Strich = „Soll jetzt“ laut Ansparplan, Mitte = Prozent bzw. ✓ wenn voll.
  */
-export function PotRing({ fill, soll, color, label, center, size = 48 }: { fill: number; soll?: number; color: string; label: string; center?: string; size?: number }) {
+export function PotRing({ fill, soll, color, label, center, over = 0, size = 48 }: { fill: number; soll?: number; color: string; label: string; center?: string; over?: number; size?: number }) {
   const r = 20, c = 2 * Math.PI * r;
   const f = Math.max(0, Math.min(1, fill));
   const full = f >= 1;
@@ -370,6 +374,10 @@ export function PotRing({ fill, soll, color, label, center, size = 48 }: { fill:
       {f > 0 && (
         <circle cx="24" cy="24" r={r} fill="none" stroke={color} strokeWidth="5" strokeLinecap={full ? 'butt' : 'round'}
           strokeDasharray={`${Math.max(f * c, 0.01)} ${c}`} transform="rotate(-90 24 24)" />
+      )}
+      {over > 0 && (
+        <circle cx="24" cy="24" r="14.5" fill="none" stroke={color} strokeOpacity="0.55" strokeWidth="2.5" strokeLinecap="round"
+          strokeDasharray={`${Math.max(Math.min(1, over) * 2 * Math.PI * 14.5, 0.01)} ${2 * Math.PI * 14.5}`} transform="rotate(-90 24 24)" />
       )}
       {tick !== undefined && (
         <line x1={24 + Math.cos(a) * 15.5} y1={24 + Math.sin(a) * 15.5} x2={24 + Math.cos(a) * 24.5} y2={24 + Math.sin(a) * 24.5}

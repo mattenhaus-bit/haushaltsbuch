@@ -26,6 +26,8 @@
   --s-save: #1baf7a;
   --s-pot: #eda100;
   --s-plan: #c3cad8;
+  --pot-full: #7a4fd6;
+  --pot-safe: #2a78d6;
   --shadow: 0 1px 0 rgba(16, 29, 51, 0.04), 0 8px 24px -12px rgba(16, 29, 51, 0.18);
   --r-hero: 26px;
   --r-card: 20px;
@@ -57,6 +59,8 @@
   --s-save: #199e70;
   --s-pot: #c98500;
   --s-plan: #3a4762;
+  --pot-full: #a98bf5;
+  --pot-safe: #4b93ea;
   --shadow: none;
   color-scheme: dark;
 }
@@ -355,7 +359,7 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .pot { grid-template-columns: 48px 1fr auto; }
 .potring { display: block; margin: 0 auto; }
 .potbadge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 99px; margin-left: 4px; vertical-align: 1px; white-space: nowrap; }
-.potbadge.full { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.potbadge.full { color: var(--pot-full); background: color-mix(in srgb, var(--pot-full) 16%, transparent); }
 .potbadge.ok { color: var(--pos); background: color-mix(in srgb, var(--pos) 14%, transparent); }
 .potbadge.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .potbadge.low { color: var(--neg); background: color-mix(in srgb, var(--neg) 14%, transparent); }
@@ -370,3 +374,16 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .choice { border: 0; padding: 0; margin: 10px 0 0; }
 .choice legend { font-weight: 700; font-size: 14px; padding: 0; margin-bottom: 6px; }
 .choice label { display: flex; align-items: center; gap: 8px; min-height: 36px; font-size: 14.5px; }
+
+/* Jahresvergleich */
+table.cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+table.cmp th, table.cmp td { padding: 7px 6px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+table.cmp th { font-size: 12.5px; color: var(--muted); font-weight: 700; }
+table.cmp .num { text-align: right; }
+table.cmp tr:last-child td { border-bottom: 0; }
+
+/* Fixkosten abhaken mit Datum */
+.paidask { margin: 2px 0 10px 48px; padding: 10px 12px; border-radius: var(--r-ctl); background: var(--surface-2, rgba(127,127,127,.08)); }
+.paidask label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+.paidrow { display: flex; gap: 8px; }
+.paidrow .input { flex: 1; min-width: 0; }

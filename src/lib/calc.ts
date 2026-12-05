@@ -117,6 +117,8 @@ export interface PotPlan {
   shortfall: Cents;
   /** Füllstand 0…1 (bezogen auf target) */
   fill: number;
+  /** mehr im Topf als für die nächste Zahlung nötig (0 = nicht übervoll) */
+  surplus: Cents;
   level: PotLevel;
 }
 
@@ -137,7 +139,7 @@ export function potPlan(pot: Pot, balance: Cents, month: Month, opts: { paidThis
     const target = Math.max(pot.yearlyAmount, 1);
     const fill = Math.max(0, Math.min(1, balance / target));
     const level: PotLevel = balance >= target && pot.yearlyAmount > 0 ? 'full' : fill >= 2 / 3 ? 'ok' : fill >= 1 / 3 ? 'warn' : 'low';
-    return { target: pot.yearlyAmount, fill, level, shortfall: 0 };
+    return { target: pot.yearlyAmount, fill, level, shortfall: 0, surplus: pot.yearlyAmount > 0 ? Math.max(0, balance - pot.yearlyAmount) : 0 };
   }
   const target = Math.round(pot.yearlyAmount / due.length);
   const rate = pot.monthlyRate ?? Math.round(pot.yearlyAmount / 12);
@@ -157,5 +159,5 @@ export function potPlan(pot: Pot, balance: Cents, month: Month, opts: { paidThis
   const ratio = soll > 0 ? balance / soll : 1;
   let level: PotLevel = balance >= target ? 'full' : balance < 0 ? 'low' : ratio >= 0.9 ? 'ok' : ratio >= 0.6 ? 'warn' : 'low';
   if (level === 'ok' && shortfall > target * 0.02) level = 'warn'; // Rate reicht bis zur Fälligkeit nicht ganz
-  return { target, soll, next: addMonths(month, toNext), forecast, shortfall, fill, level };
+  return { target, soll, next: addMonths(month, toNext), forecast, shortfall, fill, level, surplus: Math.max(0, balance - target) };
 }

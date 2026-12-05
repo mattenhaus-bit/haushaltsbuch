@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Interval, Recurring, Transaction } from '../db/schema';
 import * as A from '../db/actions';
-import { currentMonth, dayLabel, monthLabel, type Month } from '../lib/dates';
+import { currentMonth, dayLabel, monthLabel, today, type Month } from '../lib/dates';
 import { isActive, priceFor } from '../lib/recurring';
 import { centsToInput, euro, euroShort, parseEuro, sum } from '../lib/money';
 import { catColor, catIcon, catTint, type AppData } from '../data';
@@ -11,15 +11,47 @@ import { CategoryPicker, ConfirmButton, Field, Money, pressable, Sheet } from '.
 const INTERVAL: Record<Interval, string> = { monthly: 'monatlich', quarterly: 'vierteljährlich', yearly: 'jährlich' };
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 
+/** Vorschlag für das Abbuchungsdatum: heute, wenn wir im Monat der Fixkosten sind und das geplante Datum noch nicht erreicht ist */
+function suggestedDate(t: Transaction): string {
+  const now = today();
+  return now.slice(0, 7) === t.month && now < t.date ? now : t.date;
+}
+
 function BillRow({ t, onEdit }: { t: Transaction; onEdit: (t: Transaction) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [date, setDate] = useState(t.date);
+  const planned = t.date;
+  const now = today();
+  const open = () => { setDate(suggestedDate(t)); setAsking(true); };
+  const valid = A.dateInMonth(date, t.month);
   return (
-    <div className="row">
-      <button className={`check ${t.paid ? 'on' : ''}`} aria-label={t.paid ? 'Als offen markieren' : 'Als bezahlt abhaken'} onClick={() => A.togglePaid(t.id)}>{t.paid ? '✓' : ''}</button>
-      <div className="grow click" {...pressable(() => onEdit(t))} style={{ cursor: 'pointer' }}>
-        <div className="title" style={{ textDecoration: t.paid ? 'line-through' : undefined, opacity: t.paid ? 0.6 : 1 }}>{t.text}</div>
-        <div className="sub">fällig {dayLabel(t.date)}</div>
+    <div className="billwrap">
+      <div className="row">
+        <button className={`check ${t.paid ? 'on' : ''}`} aria-expanded={t.paid ? undefined : asking}
+          aria-label={t.paid ? 'Als offen markieren' : 'Als bezahlt abhaken'}
+          onClick={() => (t.paid ? A.togglePaid(t.id) : asking ? setAsking(false) : open())}>{t.paid ? '✓' : ''}</button>
+        <div className="grow click" {...pressable(() => onEdit(t))} style={{ cursor: 'pointer' }}>
+          <div className="title" style={{ textDecoration: t.paid ? 'line-through' : undefined, opacity: t.paid ? 0.6 : 1 }}>{t.text}</div>
+          <div className="sub">{t.paid ? `abgebucht ${dayLabel(t.date)}` : `fällig ${dayLabel(t.date)}`}</div>
+        </div>
+        <Money c={t.amount} className="amt" />
       </div>
-      <Money c={t.amount} className="amt" />
+      {asking && !t.paid && (
+        <div className="paidask">
+          <label htmlFor={`pd-${t.id}`}>Abgebucht am</label>
+          <div className="paidrow">
+            <input id={`pd-${t.id}`} className="input" type="date" value={date} min={`${t.month}-01`} max={`${t.month}-31`} onChange={(e) => setDate(e.target.value)} />
+            <button className="btn primary" disabled={!valid} onClick={async () => { if (!valid) return; await A.markPaid(t.id, date); setAsking(false); }}>Bezahlt</button>
+          </div>
+          {!valid && <p className="small neg" role="alert" style={{ margin: '6px 2px 0' }}>Bitte ein Datum im {monthLabel(t.month)} wählen.</p>}
+          <div className="chips" style={{ marginTop: 6 }}>
+            <button type="button" className={`chip ${date === planned ? 'on' : ''}`} onClick={() => setDate(planned)}>geplant {dayLabel(planned)}</button>
+            {now.slice(0, 7) === t.month && now !== planned && <button type="button" className={`chip ${date === now ? 'on' : ''}`} onClick={() => setDate(now)}>heute</button>}
+            <button type="button" className="chip" onClick={() => setAsking(false)}>Abbrechen</button>
+          </div>
+          <p className="small muted" style={{ margin: '6px 2px 0' }}>Das Datum gilt nur für diesen Monat. Den Abbuchungstag für alle Monate änderst du in der Vorlage.</p>
+        </div>
+      )}
     </div>
   );
 }

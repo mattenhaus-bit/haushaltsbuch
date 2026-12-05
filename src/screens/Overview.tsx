@@ -13,7 +13,7 @@ import { KpiSheet, type KpiKind } from './KpiSheet';
 
 /** Topf-Ampel: Farbe immer zusammen mit Symbol und Text (nicht nur Farbe) */
 const POT_LEVEL = {
-  full: { color: 'var(--accent)', icon: '✓', text: 'voll' },
+  full: { color: 'var(--pot-full)', icon: '✓', text: 'voll' },
   ok: { color: 'var(--pos)', icon: '●', text: 'im Plan' },
   warn: { color: 'var(--warn)', icon: '▲', text: 'knapp' },
   low: { color: 'var(--neg)', icon: '!', text: 'hinter Plan' }
@@ -198,15 +198,15 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
           <div className="card">
             <h2>Tagesgeld & Töpfe <button className="btn sm" onClick={() => go('more')}>Alle Töpfe</button></h2>
             {tagesgeld?.floor !== undefined && (
-              <div className="pot"><PotRing fill={1} color="var(--muted)" center="€" label="Notgroschen: fester Sockel" /><div><div className="title">Notgroschen</div><div className="small muted">fester Sockel</div></div><b className="num">{euro(tagesgeld.floor)}</b></div>
+              <div className="pot"><PotRing fill={1} color="var(--pot-safe)" center="🔒" label="Notgroschen: fester Sockel, nicht verplant" /><div><div className="title">Notgroschen</div><div className="small muted">fester Sockel · nicht verplant</div></div><b className="num">{euro(tagesgeld.floor)}</b></div>
             )}
             {pots.map((p) => {
               const plan = potPlan(p.pot, p.balance, month, { paidThisMonth: !!d.txs.find((t) => t.id === potTxId(p.pot.id, month))?.paid });
               const lv = POT_LEVEL[plan.level];
-              const sollShare = plan.soll !== undefined && plan.target ? plan.soll / plan.target : undefined;
+              const sollShare = plan.level !== 'full' && plan.soll !== undefined && plan.target ? plan.soll / plan.target : undefined;
               const nx = plan.next ? monthShort(plan.next) : '';
               const info = plan.level === 'full'
-                ? `bereit für ${nx || 'die Zahlung'} (${euroShort(plan.target)})`
+                ? `bereit für ${nx || 'die Zahlung'} (${euroShort(plan.target)})${plan.surplus > 0 ? ` · ${euroShort(plan.surplus)} mehr als nötig` : ''}`
                 : plan.next === undefined
                   ? `${Math.round(plan.fill * 100)} % vom Jahresbedarf ${euroShort(plan.target)}`
                   : plan.shortfall > 0
@@ -214,9 +214,10 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
                     : `${euroShort(plan.target)} fällig ${nx}${plan.soll ? ` · Soll jetzt ${euroShort(plan.soll)}` : ''}`;
               return (
                 <div className="pot click" key={p.pot.id} {...pressable(() => setPotEdit(p.pot))} aria-label={`Topf ${p.pot.name}: ${lv.text}, ${euro(p.balance)} – bearbeiten`}>
-                  <PotRing fill={plan.fill} soll={sollShare} color={lv.color} label={`${Math.round(plan.fill * 100)} Prozent, ${lv.text}`} />
+                  <PotRing fill={plan.fill} soll={sollShare} over={plan.target > 0 ? plan.surplus / plan.target : 0} color={lv.color}
+                    label={`${Math.round(plan.fill * 100)} Prozent, ${lv.text}${plan.surplus > 0 ? `, ${euro(plan.surplus)} über Bedarf` : ''}`} />
                   <div style={{ minWidth: 0 }}>
-                    <div className="title">{p.pot.name} <span className={`potbadge ${plan.level}`}>{lv.icon} {lv.text}</span></div>
+                    <div className="title">{p.pot.name} <span className={`potbadge ${plan.level}`}>{lv.icon} {plan.surplus > 0 ? 'übervoll' : lv.text}</span></div>
                     <div className="small muted">{info}</div>
                   </div>
                   <b className={`num ${p.balance < 0 ? 'neg' : ''}`}>{euro(p.balance)}</b>

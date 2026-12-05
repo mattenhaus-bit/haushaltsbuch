@@ -4,11 +4,17 @@ import { currentMonth, dayLabel, monthShort, monthsOfYear, yearOf } from '../lib
 import { euro, euroShort, type Cents } from '../lib/money';
 import { catColor, catTint, type AppData } from '../data';
 import { AreaLine, DonutLegend, HBars, Heatmap, StackedBars } from '../components/Charts';
+import { pressable } from '../components/ui';
+import { YearKpiSheet, type YearKpi } from './YearKpiSheet';
 
 const sumv = (a: number[]) => a.reduce((x, y) => x + y, 0);
 
-function Tile({ k, color, v, d }: { k: string; color: string; v: ReactNode; d?: ReactNode }) {
-  return <div className="tile"><div className="k"><i style={{ background: color }} />{k}</div><div className="v num">{v}</div>{d && <div className="d">{d}</div>}</div>;
+function Tile({ k, color, v, d, onOpen }: { k: string; color: string; v: ReactNode; d?: ReactNode; onOpen?: () => void }) {
+  return (
+    <div className={`tile ${onOpen ? 'click' : ''}`} {...(onOpen ? pressable(onOpen) : {})} aria-label={onOpen ? `${k} – Vergleich mit dem Vorjahr` : undefined}>
+      <div className="k"><i style={{ background: color }} />{k}</div><div className="v num">{v}</div>{d && <div className="d">{d}</div>}
+    </div>
+  );
 }
 
 function vsPrev(cur: Cents, prev: Cents, goodWhenUp: boolean) {
@@ -20,6 +26,7 @@ function vsPrev(cur: Cents, prev: Cents, goodWhenUp: boolean) {
 
 export function Year({ d }: { d: AppData }) {
   const [year, setYear] = useState(yearOf(currentMonth()));
+  const [kpi, setKpi] = useState<YearKpi | null>(null);
   const months = monthsOfYear(year);
   const labels = months.map(monthShort);
   const sums = useMemo(() => months.map((m) => summarizeMonth(m, d.txs, d.budgetAcc)), [d, year]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -105,12 +112,12 @@ export function Year({ d }: { d: AppData }) {
       {hasData ? (
         <div className="stack">
           <div className="tiles t6">
-            <Tile k="Einnahmen" color="var(--pos)" v={euroShort(inc)} d={vsPrev(inc, pInc, true)} />
-            <Tile k="Fixkosten" color="var(--s-fix)" v={euroShort(fixT)} d={vsPrev(fixT, pFix, false)} />
-            <Tile k="Ausgaben" color="var(--s-exp)" v={euroShort(expT)} d={vsPrev(expT, pExp, false)} />
-            <Tile k="Zurückgelegt" color="var(--s-save)" v={euroShort(savT)} d={vsPrev(savT, pSav, true)} />
-            <Tile k="Sparquote" color="var(--s-save)" v={`${inc ? ((savT / inc) * 100).toFixed(1).replace('.', ',') : '0'} %`} d="Anteil vom Einkommen" />
-            <Tile k="Ø Ausgaben / Monat" color="var(--s-exp)" v={euroShort(Math.round(expT / activeMonths))} d={`über ${activeMonths} Monate`} />
+            <Tile k="Einnahmen" color="var(--pos)" v={euroShort(inc)} d={vsPrev(inc, pInc, true)} onOpen={() => setKpi('income')} />
+            <Tile k="Fixkosten" color="var(--s-fix)" v={euroShort(fixT)} d={vsPrev(fixT, pFix, false)} onOpen={() => setKpi('fix')} />
+            <Tile k="Ausgaben" color="var(--s-exp)" v={euroShort(expT)} d={vsPrev(expT, pExp, false)} onOpen={() => setKpi('expenses')} />
+            <Tile k="Zurückgelegt" color="var(--s-save)" v={euroShort(savT)} d={vsPrev(savT, pSav, true)} onOpen={() => setKpi('save')} />
+            <Tile k="Sparquote" color="var(--s-save)" v={`${inc ? ((savT / inc) * 100).toFixed(1).replace('.', ',') : '0'} %`} d="Anteil vom Einkommen" onOpen={() => setKpi('rate')} />
+            <Tile k="Ø Ausgaben / Monat" color="var(--s-exp)" v={euroShort(Math.round(expT / activeMonths))} d={`über ${activeMonths} Monate`} onOpen={() => setKpi('avg')} />
           </div>
 
           <div className="card">
@@ -218,6 +225,7 @@ export function Year({ d }: { d: AppData }) {
           )}
         </div>
       ) : null}
+      {kpi && <YearKpiSheet d={d} kind={kpi} year={year} onClose={() => setKpi(null)} />}
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { db, GENESIS, SYNC_TABLES, type Category, type MerchantRule, type Pot, type Recurring, type Transaction } from './schema';
 import { alive, deviceId, newId, nowIso, stamp, stampSync } from './meta';
-import { budgetMonthForIncome, compareMonth, currentMonth, dayInMonth, monthOf, type Day, type Month } from '../lib/dates';
+import { budgetMonthForIncome, compareMonth, currentMonth, dayInMonth, monthLabel, monthOf, type Day, type Month } from '../lib/dates';
 import { isActive, isDue, potRate, potTxId, priceFor, recurringTxId } from '../lib/recurring';
 import type { Cents } from '../lib/money';
 
@@ -141,6 +141,24 @@ export async function restoreTx(id: string) {
 export async function togglePaid(id: string) {
   const cur = await db.transactions.get(id);
   if (cur) await updateTx(id, { paid: cur.paid ? 0 : 1 });
+}
+
+/** Liegt ein Datum (JJJJ-MM-TT) gültig im angegebenen Monat? */
+export function dateInMonth(date: string, month: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date.slice(0, 7) !== month) return false;
+  const d = new Date(`${date}T12:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === date;
+}
+
+/**
+ * Fixkosten als bezahlt markieren – mit dem tatsächlichen Abbuchungsdatum (gilt nur für diesen Monat).
+ * Das Datum muss im Monat der Fixkosten liegen; sonst wird nichts geändert und ein Fehler gemeldet.
+ */
+export async function markPaid(id: string, date: string) {
+  const cur = await db.transactions.get(id);
+  if (!cur) return;
+  if (!dateInMonth(date, cur.month)) throw new Error(`Das Abbuchungsdatum muss im ${monthLabel(cur.month)} liegen.`);
+  await updateTx(id, { paid: 1, date });
 }
 
 // ---------- Stammdaten ----------

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import type { Account, Category, CategoryGroup, MerchantRule, Pot } from '../db/schema';
 import { db } from '../db/schema';
 import { stamp } from '../db/meta';
@@ -8,7 +8,8 @@ import { today } from '../lib/dates';
 import { centsToInput, euroShort, parseEuro } from '../lib/money';
 import { catLabel, type AppData } from '../data';
 import { CategoryPicker, ConfirmButton, Field, Money, pressable, Sheet } from '../components/ui';
-import { ImportSheet } from './ImportSheet';
+// Excel-Import erst bei Bedarf laden (enthält den xlsx-Leser)
+const ImportSheet = lazy(() => import('./ImportSheet').then((m) => ({ default: m.ImportSheet })));
 import { SyncCard } from './SyncCard';
 import { PotSheet } from './PotSheet';
 import { removeImport, type ImportLogEntry } from '../import/apply';
@@ -194,14 +195,14 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
               </div>
             )}
           </div>
-          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.7</p>
+          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.8</p>
         </div>
       </div>
 
       {pot && <PotSheet d={d} pot={pot === 'new' ? undefined : pot} onClose={() => setPot(null)} />}
       {acc && <AccountSheet acc={acc} onClose={() => setAcc(null)} />}
       {cat && <CategorySheet d={d} cat={cat} onClose={() => setCat(null)} />}
-      {importFile && <ImportSheet d={d} file={importFile} log={imports} onClose={() => setImportFile(null)} onDone={(m) => { setImportFile(null); toast(m); }} />}
+      {importFile && <Suspense fallback={null}><ImportSheet d={d} file={importFile} log={imports} onClose={() => setImportFile(null)} onDone={(m) => { setImportFile(null); toast(m); }} /></Suspense>}
       {merch && <MerchantSheet d={d} m={merch === 'new' ? undefined : merch} onClose={() => setMerch(null)} />}
     </>
   );

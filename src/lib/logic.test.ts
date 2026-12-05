@@ -274,6 +274,56 @@ describe('Abbuchungstag ändern', () => {
   });
 });
 
+describe('Fixkosten abhaken mit Abbuchungsdatum', () => {
+  beforeEach(async () => {
+    useTestDb(`paid-${Math.random()}`);
+    await seedIfEmpty();
+  });
+  it('setzt bezahlt und das tatsächliche Datum nur für diesen Monat', async () => {
+    const { db } = await import('../db/schema');
+    await A.saveRecurring({ id: 'rec-x', name: 'Dienst', categoryId: 'bill-abos', interval: 'monthly', dueDay: 21, start: '2030-01', prices: [{ from: '2030-01', amount: 2345 }] });
+    await A.ensureMonth('2030-05');
+    await A.ensureMonth('2030-06');
+    await A.markPaid('rec:rec-x:2030-05', '2030-05-07');
+    const may = (await db.transactions.get('rec:rec-x:2030-05'))!;
+    expect(may.paid).toBe(1);
+    expect(may.date).toBe('2030-05-07');
+    expect(may.month).toBe('2030-05');
+    expect((await db.transactions.get('rec:rec-x:2030-06'))!.date).toBe('2030-06-21'); // andere Monate unverändert
+    expect((await db.recurring.get('rec-x'))!.dueDay).toBe(21);                         // Vorlage unverändert
+  });
+
+  it('lehnt ein Datum außerhalb des Monats oder ein ungültiges Datum ab und ändert nichts', async () => {
+    const { db } = await import('../db/schema');
+    await A.saveRecurring({ id: 'rec-y', name: 'Dienst2', categoryId: 'bill-abos', interval: 'monthly', dueDay: 10, start: '2030-01', prices: [{ from: '2030-01', amount: 1234 }] });
+    await A.ensureMonth('2030-02');
+    for (const bad of ['2030-03-05', '2030-01-31', '2030-02-30', 'irgendwas']) {
+      await expect(A.markPaid('rec:rec-y:2030-02', bad)).rejects.toThrow();
+    }
+    const t = (await db.transactions.get('rec:rec-y:2030-02'))!;
+    expect(t.paid).toBe(0);
+    expect(t.date).toBe('2030-02-10');
+    expect(A.dateInMonth('2030-02-28', '2030-02')).toBe(true);
+    expect(A.dateInMonth('2032-02-29', '2032-02')).toBe(true);   // Schaltjahr
+  });
+});
+
+describe('Jahresvergleich: Monate mit Daten', () => {
+  it('zählt auch Monate, in denen nur gespart oder zurücküberwiesen wurde', async () => {
+    const { hasData, total } = await import('../screens/YearKpiSheet');
+    const base = { income: 0, bills: 0, billsPaid: 0, billsOpen: 0, potRates: 0, expenses: 0, potFunded: 0, withdrawals: 0, savedOrInvested: 0, available: 0, byCategory: new Map() };
+    const onlySaved = { ...base, month: '2030-04', savedOrInvested: 25000 };
+    const onlyBack = { ...base, month: '2030-05', withdrawals: 12000 };
+    const empty = { ...base, month: '2030-06' };
+    expect(hasData(onlySaved)).toBe(true);
+    expect(hasData(onlyBack)).toBe(true);
+    expect(hasData(empty)).toBe(false);
+    expect(total('save', [onlySaved, onlyBack])).toBe(13000);
+    // Ø Ausgaben zählt wie die Kachel nur Monate mit Einnahmen/Ausgaben/Fixkosten
+    expect(total('avg', [onlySaved, { ...base, month: '2030-07', expenses: 30000 }])).toBe(30000);
+  });
+});
+
 describe('Topf-Füllstand', () => {
   const pot = (dueMonths: number[], yearlyAmount = 120000, start = '2029-01', openingBalance = 0) => ({ yearlyAmount, dueMonths, start, openingBalance } as Pot);
   it('jährliche Fälligkeit: 100 % = Jahresbetrag, Soll wächst bis zur Fälligkeit', () => {
@@ -300,6 +350,14 @@ describe('Topf-Füllstand', () => {
     expect(p.soll).toBe(30000);
     expect(p.level).toBe('ok');
     expect(potPlan(pot([4, 10]), 20000, '2030-07', { paidThisMonth: true }).level).toBe('warn');  // 67 % vom Soll
+  });
+  it('übervoll: Überschuss wird ausgewiesen, Füllstand bleibt bei 100 %', () => {
+    const p = potPlan(pot([4, 10]), 72000, '2030-07', { paidThisMonth: true }); // Bedarf 600 €, drin 720 €
+    expect(p.level).toBe('full');
+    expect(p.fill).toBe(1);
+    expect(p.surplus).toBe(12000);
+    expect(potPlan(pot([4, 10]), 60000, '2030-07').surplus).toBe(0);       // genau voll
+    expect(potPlan(pot([]), 130000, '2030-05').surplus).toBe(10000);      // ohne Fälligkeit: über Jahresbedarf
   });
   it('ohne Fälligkeit: Drittel vom Jahresbedarf', () => {
     expect(potPlan(pot([]), 30000, '2030-05').level).toBe('low');

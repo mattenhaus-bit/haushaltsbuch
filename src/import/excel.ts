@@ -115,7 +115,7 @@ const FALLBACK_RULES: [RegExp, string][] = [
   [/(garten|rasenmäher|erde|mulch)/, SUB('haus', 'Garten')],
   [/(pflanz|blumen)/, SUB('haus', 'Pflanzen')],
   [/(ikea|rossmann|rossman|müller|dm\b)/, SUB('haus', 'Haushalt')],
-  [/(therme|threme|tehreme|freibad|kletter|circus|zirkus|kino)/, SUB('freizeit', 'Aktivitäten')],
+  [/(t[hre]{2,4}me|freibad|kletter|circus|zirkus|kino)/, SUB('freizeit', 'Aktivitäten')],
   [/(essen|asia|mcdonald|döner|pizza|kaffee|kaffe|café)/, SUB('freizeit', 'Essen gehen')],
   [/(apotheke|apotek|kreatin|massage)/, 'exp-gesundheit'],
   [/(handy|monitor|elektronik)/, 'exp-elektronik'],

@@ -4,7 +4,7 @@
  */
 import { useMemo } from 'react';
 import { rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
-import { addMonths, monthShort, monthsOfYear, yearOf, type Month } from '../lib/dates';
+import { addMonths, currentMonth, monthShort, monthsOfYear, yearOf, type Month } from '../lib/dates';
 import { euro, euroShort, type Cents } from '../lib/money';
 import { catColor, type AppData } from '../data';
 import { AreaLine, HBars, StackedBars } from '../components/Charts';
@@ -43,17 +43,26 @@ export function KpiSheet({ d, kind, month, onClose }: { d: AppData; kind: KpiKin
   const diff = now - before;
   const p = pctChange(now, before);
   const span = idx === 0 ? monthShort(month) : `Jan–${monthShort(month)}`;
+  const running = month === currentMonth();
 
   return (
     <Sheet title={`${TITLE[kind]} · ${monthShort(month)} ${year}`} onClose={onClose}>
       {/* Vergleich zum Vormonat */}
       <div className="kpihead">
-        <div className="big num">{kind === 'save' ? euro(now) : euro(now)}</div>
-        {kind === 'save' && <div className="small muted">Sparquote {rate(now, cur.income)} vom Einkommen</div>}
-        <div className="kpicmp">
-          <span>{monthShort(prevMonth)}: <b className="num">{euro(before)}</b></span>
-          <span>Unterschied: <b className="num">{signed(diff)}</b>{p !== null && diff !== 0 ? ` (${p > 0 ? '+' : ''}${p} %)` : ''}</span>
+        <div className="big num">{euro(now)}</div>
+        <div className="small muted">
+          {kind === 'save' ? `im ${monthShort(month)} zurückgelegt${cur.income ? ` · Sparquote ${rate(now, cur.income)} vom Einkommen` : ''}` : `${TITLE[kind]} im ${monthShort(month)}`}
+          {running ? ' · Monat läuft noch' : ''}
         </div>
+        <div className="kpicmp">
+          <span>Vormonat {monthShort(prevMonth)}: <b className="num">{euro(before)}</b></span>
+          <span>{monthShort(month)} gegenüber {monthShort(prevMonth)}: <b className="num">{signed(diff)}</b>{p !== null && diff !== 0 ? ` (${p > 0 ? '+' : ''}${p} %)` : ''}</span>
+        </div>
+        {diff !== 0 && (
+          <div className="small muted" style={{ marginTop: 4 }}>
+            {kind === 'save' ? 'Zurückgelegt' : TITLE[kind]} im {monthShort(month)} {running ? 'bisher ' : ''}{euro(Math.abs(diff))} {diff > 0 ? 'mehr' : 'weniger'} als im ganzen {monthShort(prevMonth)}.
+          </div>
+        )}
       </div>
 
       {kind === 'fix' && <FixChanges d={d} month={month} prevMonth={prevMonth} />}

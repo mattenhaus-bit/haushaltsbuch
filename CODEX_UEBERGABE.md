@@ -26,7 +26,7 @@ Es gibt **keinen Server** und **keine Geheimnisse/Schlüssel** im Code. Die Fina
 - Kein `--force`-Push, keine Löschungen außerhalb des Repos.
 
 ## Teil 1: Hochladen & online stellen
-1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **56 Tests** in `src/` (Stand 22.11.2026, Version 0.7). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
+1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **60 Tests** in `src/` (Stand 05.12.2026, Version 0.8). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
 2. Git ist bereits initialisiert (Branch `main`). Datenschutz-Prüfung wie oben, dann erster Commit.
 3. Neues GitHub-Repository **`haushaltsbuch`** im Konto des Nutzers anlegen.
    - Hinweis: GitHub Pages ist im kostenlosen Konto nur für **öffentliche** Repositories verfügbar. Das ist hier unkritisch, weil keine Daten und keine Geheimnisse im Code sind. Falls der Nutzer ein Pro-Konto hat, geht auch privat. Im Zweifel den Nutzer fragen.
@@ -83,3 +83,19 @@ Gefundene Probleme **nicht selbst beheben**, sondern im Bericht beschreiben und 
 - Töpfe als Füllstand-Ringe (`PotRing` in `src/components/Charts.tsx`, `potPlan` in `src/lib/calc.ts`): 100 % = nächste Zahlung, Strich = Soll laut Ansparplan, Farbe + Symbol + Text (voll / im Plan / knapp / hinter Plan), Hinweis bei voraussichtlicher Lücke bis zur Fälligkeit.
 - Monatsübersicht: die 6 teuersten Ausgaben des Monats (ohne Fixkosten und Excel-Abgleichsbuchungen).
 - Neue Tests in `src/lib/logic.test.ts` (Abbuchungstag, Topf-Füllstand). Testwerte erfunden.
+
+## Version 0.8 (Stand 05.12.2026)
+
+- Kennzahl-Details Monat (`KpiSheet.tsx`): Vormonatsvergleich eindeutig beschriftet („Dez gegenüber Nov“, Hinweis bei laufendem Monat).
+- Plan und Ist (`PlanActualBars`): Werte auch an den Plan-Balken (Ø 3 Monate), Beschriftungen überlappen nicht.
+- Jahresübersicht: Kacheln antippbar → `src/screens/YearKpiSheet.tsx` (Jahr gegenüber Vorjahr, fairer Vergleich nur über Monate mit Daten in beiden Jahren, Monat-für-Monat-Tabelle, größte Veränderungen je Kategorie/Posten).
+- Fixkosten abhaken mit tatsächlichem Abbuchungsdatum (`markPaid` in `src/db/actions.ts`, Abfrage in `src/screens/Bills.tsx`); gilt nur für den Monat, Vorlage unverändert.
+- Töpfe: eigene Farben `--pot-full` (voll, violett ✓) und `--pot-safe` (Notgroschen 🔒); übervolle Töpfe zeigen den Überschuss (`surplus` in `potPlan`, innerer Ring in `PotRing`).
+- `src/import/excel.ts`: Schreibvarianten von „Therme“ als allgemeines Muster statt einzelner Tippfehler.
+- Neue Tests: Abhaken mit Datum, übervoller Topf. Testwerte erfunden und gegen privat/startdaten.json abgeglichen.
+
+### Nach dem Codex-Review zu 0.8
+- `markPaid` akzeptiert nur ein gültiges Datum im Monat der Fixkosten (`dateInMonth`), sonst Fehler ohne Änderung; „Bezahlt“ ist bei falschem Datum gesperrt und zeigt einen Hinweis.
+- Jahresvergleich: Monate mit nur Spar-/Rücküberweisungen oder Topf-Ausgaben zählen als Monate mit Daten (`hasData`); „Ø Ausgaben pro Monat“ zählt weiter wie die Kachel (`spendMonth`).
+- `npm audit`: 0 Befunde (minimatch-Override auf ^11.0.10, terser aktualisiert, Lockfile neu aufgelöst).
+- Kleineres Startpaket: Jahresansicht und Excel-Import werden bei Bedarf geladen (React.lazy); beide Teile sind im Service Worker vorgeladen (offline verfügbar).

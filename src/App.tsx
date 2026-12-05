@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { Transaction } from './db/schema';
 import * as A from './db/actions';
 import { seedIfEmpty } from './db/seed';
@@ -12,7 +12,8 @@ import { startAutoSync } from './sync/controller';
 import { Overview } from './screens/Overview';
 import { Transactions } from './screens/Transactions';
 import { Bills } from './screens/Bills';
-import { Year } from './screens/Year';
+// Jahresansicht erst bei Bedarf laden (kleineres Startpaket)
+const Year = lazy(() => import('./screens/Year').then((m) => ({ default: m.Year })));
 import { More } from './screens/More';
 import { IcBills, IcHome, IcList, IcMore, IcPlus, IcYear } from './components/Icons';
 import type { JSX } from 'react';
@@ -100,7 +101,7 @@ export default function App() {
         {screen === 'overview' && <Overview d={d} month={month} setMonth={setMonth} openEntry={setEntry} go={setScreen} onEdit={setEditTx} />}
         {screen === 'tx' && <Transactions d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'bills' && <Bills d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
-        {screen === 'year' && <Year d={d} />}
+        {screen === 'year' && <Suspense fallback={<div className="empty">Lädt …</div>}><Year d={d} /></Suspense>}
         {screen === 'more' && <More d={d} toast={setToast} />}
       </main>
       {entry && <EntrySheet d={d} mode={entry.mode} preset={entry} onClose={() => setEntry(null)} onSaved={saved} />}
