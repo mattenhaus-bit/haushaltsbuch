@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import type { Transaction } from './db/schema';
 import * as A from './db/actions';
 import { seedIfEmpty } from './db/seed';
+import { repairCategoryRefs } from './db/categories';
 import { initClock } from './db/meta';
 import { addMonths, currentMonth, type Month } from './lib/dates';
 import { useAppData } from './data';
@@ -52,6 +53,7 @@ export default function App() {
     (async () => {
       await initClock(); // Zeitstempel bleiben auch nach Uhr-Umstellungen streng steigend
       await seedIfEmpty();
+      await repairCategoryRefs().catch(() => 0); // nach einer Kategorien-Umstellung auf einem anderen Gerät
       await loadPreviewData();
       await A.ensureMonth(currentMonth());
       // Speicher als „dauerhaft“ anfragen (verringert das Risiko, dass der Browser Daten löscht)

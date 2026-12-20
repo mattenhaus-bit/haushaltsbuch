@@ -30,6 +30,12 @@ export interface Category extends SyncMeta {
   color?: string; // feste Farbe der Hauptkategorie (folgt der Kategorie, nie dem Rang)
   archived?: 0 | 1;
   order: number;
+  /** kurze Erklärung „Was gehört hier rein?“ (nur Standard-Kategorien, frei änderbar) */
+  hint?: string;
+  /** eigene Stichwörter, über die die Kategorie bei der Erfassung vorgeschlagen wird */
+  keywords?: string[];
+  /** nur bei gelöschten Kategorien: wohin Verweise übergehen (auch später per Sync nachgelieferte) */
+  mergedInto?: string;
 }
 
 export type Interval = 'monthly' | 'quarterly' | 'yearly';
@@ -79,6 +85,7 @@ export interface Transaction extends SyncMeta {
   text?: string;
   merchant?: string;
   tripId?: string; // mehrere Läden einer Einkaufstour
+  splitId?: string; // ein Bon, auf mehrere Kategorien aufgeteilt
   recurringId?: string;
   potId?: string; // Topf-Rate (bill) oder aus Topf bezahlt (expense)
   paid?: 0 | 1; // Häkchen bei Fixkosten

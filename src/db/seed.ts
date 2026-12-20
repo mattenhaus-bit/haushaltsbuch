@@ -15,20 +15,58 @@ const accounts: Seed<Account>[] = [
   { id: 'acc-depot', name: 'Broker / Depot', kind: 'depot', order: 3 }
 ];
 
-// Vereinfachte Ausgaben-Kategorien (Hauptkategorie + optionale Unterkategorien)
-// Farben aus der validierten Kategorie-Palette (feste Zuordnung) + zwei neutrale Töne
-const expenseTree: [string, string, string, string, string[]][] = [
-  ['lebensmittel', 'Lebensmittel', '🛒', '#1baf7a', ['Supermarkt', 'Bauer / Eier', 'Bäcker']],
-  ['mobilitaet', 'Mobilität', '⛽', '#eb6834', ['Tanken', 'Auto', 'Parken']],
-  ['haus', 'Haus & Garten', '🏡', '#2f8f3a', ['Hauswartung', 'Garten', 'Pflanzen', 'Haushalt']],
-  ['freizeit', 'Freizeit', '🎟️', '#6250d6', ['Aktivitäten', 'Unterhaltung', 'Ausgehen / Freunde', 'Essen gehen']],
-  ['geschenke', 'Geschenke & Spenden', '🎁', '#e87ba4', ['Geschenke & Feiern', 'Spende']],
-  ['gesundheit', 'Gesundheit & Sport', '💪', '#e34948', []],
-  ['kleidung', 'Kleidung', '👕', '#eda100', []],
-  ['elektronik', 'Elektronik', '💻', '#2a78d6', []],
-  ['urlaub', 'Urlaub', '🏖️', '#4aa3b8', []],
-  ['sonstiges', 'Sonstiges', '📦', '#8a93a3', []]
+/**
+ * Standard-Ausgabenkategorien (Version 2): allgemeine Lebensbereiche, für jeden verständlich.
+ * IDs bisheriger Kategorien bleiben erhalten (umbenannt bzw. verschoben), damit Verlauf und Import weiter passen.
+ * optional = beim Start ausgeblendet, unter „Mehr → Kategorien“ zuschaltbar.
+ */
+export interface SeedCat { id: string; name: string; icon: string; color: string; hint: string; subs: [string, string][]; optional?: boolean }
+export const EXPENSE_TREE: SeedCat[] = [
+  { id: 'exp-lebensmittel', name: 'Lebensmittel & Getränke', icon: '🛒', color: '#1baf7a', hint: 'Supermarkt, Bäcker, Metzger, Getränke',
+    subs: [['exp-lebensmittel-supermarkt', 'Supermarkt'], ['exp-lebensmittel-bäcker', 'Bäcker'], ['exp-lebensmittel-getraenke', 'Getränke']] },
+  { id: 'exp-drogerie', name: 'Drogerie & Haushalt', icon: '🧴', color: '#0f9fb0', hint: 'Körperpflege, Kosmetik, Putz- und Waschmittel, Toilettenpapier, Friseur',
+    subs: [['exp-drogerie-koerperpflege', 'Körperpflege & Kosmetik'], ['exp-haus-haushalt', 'Haushaltsbedarf'], ['exp-drogerie-friseur', 'Friseur']] },
+  { id: 'exp-essen', name: 'Essen gehen', icon: '🍽️', color: '#d9822b', hint: 'Restaurant, Café, Imbiss, Bar, Lieferdienst, Kantine', subs: [] },
+  { id: 'exp-mobilitaet', name: 'Mobilität', icon: '🚗', color: '#eb6834', hint: 'Tanken, Laden, Werkstatt, Bus und Bahn, Parken, Taxi',
+    subs: [['exp-mobilitaet-tanken', 'Tanken & Laden'], ['exp-mobilitaet-auto', 'Werkstatt & Wartung'], ['exp-mobilitaet-oepnv', 'Bus & Bahn'], ['exp-mobilitaet-parken', 'Parken']] },
+  { id: 'exp-haus', name: 'Wohnen & Garten', icon: '🏡', color: '#2f8f3a', hint: 'Möbel, Deko, Baumarkt, Reparaturen, Garten',
+    subs: [['exp-haus-einrichtung', 'Einrichtung'], ['exp-haus-hauswartung', 'Baumarkt & Reparaturen'], ['exp-haus-garten', 'Garten']] },
+  { id: 'exp-freizeit', name: 'Freizeit', icon: '🎟️', color: '#6250d6', hint: 'Ausflüge ohne Übernachtung, Eintritte, Kino, Konzert, Sport, Hobby, Bücher',
+    subs: [['exp-freizeit-aktivitäten', 'Ausflüge & Eintritte'], ['exp-freizeit-kultur', 'Kultur & Veranstaltungen'], ['exp-freizeit-sport', 'Sport & Fitness'],
+      ['exp-freizeit-hobby', 'Hobby & Freizeitbedarf'], ['exp-freizeit-unterhaltung', 'Medien']] },
+  { id: 'exp-urlaub', name: 'Urlaub & Reisen', icon: '✈️', color: '#4aa3b8', hint: 'Alles rund um Reisen mit Übernachtung: Unterkunft, Anreise, vor Ort',
+    subs: [['exp-urlaub-unterkunft', 'Unterkunft'], ['exp-urlaub-anreise', 'Anreise'], ['exp-urlaub-vor-ort', 'Unternehmungen vor Ort']] },
+  { id: 'exp-kleidung', name: 'Kleidung & Schuhe', icon: '👕', color: '#eda100', hint: 'Kleidung, Schuhe, Accessoires', subs: [] },
+  { id: 'exp-gesundheit', name: 'Gesundheit', icon: '💊', color: '#e34948', hint: 'Apotheke, Arzt, Zuzahlungen, Brille',
+    subs: [['exp-gesundheit-apotheke', 'Apotheke'], ['exp-gesundheit-arzt', 'Arzt & Behandlung'], ['exp-gesundheit-hilfsmittel', 'Brille & Hilfsmittel']] },
+  { id: 'exp-geschenke', name: 'Geschenke & Feiern', icon: '🎁', color: '#e87ba4', hint: 'Geschenke, Geburtstage, Feste, Mitbringsel', subs: [] },
+  { id: 'exp-spenden', name: 'Spenden', icon: '🤝', color: '#b0607a', hint: 'Spenden an Vereine, Organisationen, Kirche', subs: [] },
+  { id: 'exp-elektronik', name: 'Technik', icon: '💻', color: '#2a78d6', hint: 'Geräte, Zubehör, Software', subs: [] },
+  { id: 'exp-kinder', name: 'Kinder', icon: '🧸', color: '#c98a3a', hint: 'Kinderkleidung, Spielzeug, Betreuung, Schule', subs: [], optional: true },
+  { id: 'exp-haustiere', name: 'Haustiere', icon: '🐾', color: '#8f6f4e', hint: 'Futter, Tierarzt, Zubehör', subs: [], optional: true },
+  { id: 'exp-bildung', name: 'Bildung', icon: '📚', color: '#5a6fb3', hint: 'Kurse, Weiterbildung, Lernmaterial', subs: [], optional: true },
+  { id: 'exp-sonstiges', name: 'Sonstiges', icon: '📦', color: '#8a93a3', hint: 'Wenn nichts anderes passt', subs: [] }
 ];
+
+/** Alte Standard-Kategorien, die in neue übergehen (Version 1 → 2) */
+export const CATEGORY_MERGE_V2: Record<string, string> = {
+  'exp-freizeit-essen-gehen': 'exp-essen',
+  'exp-freizeit-ausgehen-freunde': 'exp-essen',
+  'exp-geschenke-geschenke-feiern': 'exp-geschenke',
+  'exp-geschenke-spende': 'exp-spenden',
+  'exp-haus-pflanzen': 'exp-haus-garten'
+};
+/** Kennzeichen: Die Kategorien sind auf dem Stand von Version 2 */
+export const CATEGORY_V2_MARKER = 'exp-essen';
+
+/**
+ * Löschvermerke der übergegangenen alten Kategorien („geht über in …“). Sie sind das dauerhafte
+ * Kennzeichen, dass die Kategorien auf Version 2 stehen, und werden mit synchronisiert.
+ */
+export function retiredV2Categories(): Omit<Category, 'updatedAt' | 'deviceId'>[] {
+  const names: Record<string, string> = { 'exp-freizeit-essen-gehen': 'Essen gehen (alt)', 'exp-freizeit-ausgehen-freunde': 'Ausgehen / Freunde (alt)', 'exp-geschenke-geschenke-feiern': 'Geschenke & Feiern (alt)', 'exp-geschenke-spende': 'Spende (alt)', 'exp-haus-pflanzen': 'Pflanzen (alt)' };
+  return Object.entries(CATEGORY_MERGE_V2).map(([id, to], order) => ({ id, name: names[id] ?? id, group: 'expense', order, archived: 1, deleted: 1, mergedInto: to }));
+}
 
 const incomeCats: [string, string, string, string][] = [
   ['inc-gehalt', 'Arbeitseinkommen', '💼', '#2a78d6'],
@@ -51,11 +89,12 @@ export function slug(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9äöüß]+/g, '-').replace(/^-|-$/g, '');
 }
 
-function buildCategories(): Seed<Category>[] {
+/** Standard-Kategorien als Datensätze (Ausgaben v2, Einnahmen, Fixkosten) */
+export function buildCategories(): Seed<Category>[] {
   const out: Seed<Category>[] = [];
-  expenseTree.forEach(([id, name, icon, color, subs], i) => {
-    out.push({ id: `exp-${id}`, name, icon, color, group: 'expense', order: i });
-    subs.forEach((s, j) => out.push({ id: `exp-${id}-${slug(s)}`, name: s, group: 'expense', parentId: `exp-${id}`, order: j }));
+  EXPENSE_TREE.forEach((m, i) => {
+    out.push({ id: m.id, name: m.name, icon: m.icon, color: m.color, hint: m.hint, group: 'expense', order: i, ...(m.optional ? { archived: 1 as const } : {}) });
+    m.subs.forEach(([id, name], j) => out.push({ id, name, group: 'expense', parentId: m.id, order: j }));
   });
   incomeCats.forEach(([id, name, icon, color], i) => out.push({ id, name, icon, color, group: 'income', order: i }));
   billCats.forEach(([id, name, icon, color], i) => out.push({ id, name, icon, color, group: 'bill', order: i }));
@@ -64,7 +103,7 @@ function buildCategories(): Seed<Category>[] {
 
 const SUB = (main: string, sub: string) => `exp-${main}-${slug(sub)}`;
 
-const merchants: Seed<MerchantRule>[] = (
+export const merchants: Seed<MerchantRule>[] = (
   [
     ['aldi', 'Aldi', SUB('lebensmittel', 'Supermarkt'), 1],
     ['lidl', 'Lidl', SUB('lebensmittel', 'Supermarkt'), 1],
@@ -72,19 +111,20 @@ const merchants: Seed<MerchantRule>[] = (
     ['netto', 'Netto', SUB('lebensmittel', 'Supermarkt'), 1],
     ['edeka', 'Edeka', SUB('lebensmittel', 'Supermarkt'), 1],
     ['rewe', 'Rewe', SUB('lebensmittel', 'Supermarkt'), 0],
-    ['bäcker', 'Bäcker', SUB('lebensmittel', 'Bäcker'), 0],
-    ['aral', 'Aral', SUB('mobilitaet', 'Tanken'), 0],
-    ['esso', 'Esso', SUB('mobilitaet', 'Tanken'), 0],
-    ['tanken', 'Tanken', SUB('mobilitaet', 'Tanken'), 0],
-    ['parken', 'Parken', SUB('mobilitaet', 'Parken'), 0],
-    ['hagebau', 'Hagebaumarkt', SUB('haus', 'Hauswartung'), 1],
-    ['ikea', 'IKEA', SUB('haus', 'Haushalt'), 0],
+    ['bäcker', 'Bäcker', 'exp-lebensmittel-bäcker', 0],
+    ['aral', 'Aral', 'exp-mobilitaet-tanken', 0],
+    ['esso', 'Esso', 'exp-mobilitaet-tanken', 0],
+    ['tanken', 'Tanken', 'exp-mobilitaet-tanken', 0],
+    ['parken', 'Parken', 'exp-mobilitaet-parken', 0],
+    ['hagebau', 'Hagebaumarkt', 'exp-haus-hauswartung', 1],
+    ['obi', 'OBI', 'exp-haus-hauswartung', 0],
+    ['ikea', 'IKEA', 'exp-haus-einrichtung', 0],
     ['amazon', 'Amazon', 'exp-sonstiges', 1],
-    ['rossmann', 'Rossmann', SUB('haus', 'Haushalt'), 0],
-    ['müller', 'Müller', SUB('haus', 'Haushalt'), 0],
-    ['apotheke', 'Apotheke', 'exp-gesundheit', 0],
-    ['therme', 'Therme', SUB('freizeit', 'Aktivitäten'), 0],
-    ['mcdonald', "McDonald's", SUB('freizeit', 'Essen gehen'), 0]
+    ['rossmann', 'Rossmann', 'exp-drogerie', 0],
+    ['müller', 'Müller', 'exp-drogerie', 0],
+    ['apotheke', 'Apotheke', 'exp-gesundheit-apotheke', 0],
+    ['kino', 'Kino', 'exp-freizeit-kultur', 0],
+    ['mcdonald', "McDonald's", 'exp-essen', 0]
   ] as [string, string, string, number][]
 ).map(([pattern, label, categoryId, quick], i) => ({ id: `mr-${slug(pattern)}`, pattern, label, categoryId, quick: quick as 0 | 1, order: i }));
 
@@ -102,6 +142,7 @@ export async function seedIfEmpty(): Promise<boolean> {
   await db.transaction('rw', [db.accounts, db.categories, db.merchants, db.settings], async () => {
     await db.accounts.bulkPut(accounts.map((a) => ({ ...a, ...meta })));
     await db.categories.bulkPut(buildCategories().map((c) => ({ ...c, ...meta })));
+    await db.categories.bulkPut(retiredV2Categories().map((c) => ({ ...c, updatedAt: GENESIS, deviceId: dev })));
     await db.merchants.bulkPut(merchants.map((m) => ({ ...m, ...meta })));
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) {
       await db.settings.put({ key, value: key === 'startMonth' ? currentMonth() : value });

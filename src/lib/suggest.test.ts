@@ -20,23 +20,52 @@ beforeAll(async () => {
 const first = (q: string, history = buildHistory(ctx.txs)) => ctx.catById.get(suggestCategories(q, ctx, 'expense', history)[0]?.id ?? '')?.name;
 
 describe('Kategorie-Vorschläge', () => {
-  it('findet Unterkategorien über den Namen', () => {
-    expect(first('Spende')).toBe('Spende');
-    expect(first('tank')).toBe('Tanken');
+  const all = (q: string) => suggestCategories(q, ctx, 'expense').map((h) => ctx.catById.get(h.id)?.name);
+  it('findet Kategorien über den Namen', () => {
+    expect(first('Spende')).toBe('Spenden');
+    expect(first('tank')).toBe('Tanken & Laden');
     expect(first('bäck')).toBe('Bäcker');
     expect(first('baeck')).toBe('Bäcker');
+    expect(first('Drogerie')).toBe('Drogerie & Haushalt');
   });
-  it('findet Kategorien über Stichwörter', () => {
-    expect(first('Kirche')).toBe('Spende');
+  it('zeigt keine Geschwister, die nur über den Namen der Hauptkategorie passen', () => {
+    // „Freizeit“ soll die Hauptkategorie liefern – nicht zusätzlich alle fünf Unterkategorien
+    const hits = all('Freizeit');
+    expect(hits[0]).toBe('Freizeit');
+    for (const sibling of ['Medien', 'Sport & Fitness', 'Kultur & Veranstaltungen']) expect(hits).not.toContain(sibling);
+    // „Spende“ genau einmal
+    expect(all('Spende').filter((n) => n === 'Spenden').length).toBe(1);
+  });
+  it('findet Kategorien über allgemeine Stichwörter', () => {
+    expect(first('Kirche')).toBe('Spenden');
     expect(first('Pizza')).toBe('Essen gehen');
-    expect(first('Benzin')).toBe('Tanken');
-    expect(first('Kino')).toBe('Unterhaltung');
+    expect(first('Benzin')).toBe('Tanken & Laden');
+    expect(first('Kino')).toBe('Kultur & Veranstaltungen');
+    expect(first('Zoo')).toBe('Ausflüge & Eintritte');
+    expect(first('Hotel')).toBe('Unterkunft');
+    expect(first('Klopapier')).toBe('Haushaltsbedarf');
+    expect(first('Shampoo')).toBe('Körperpflege & Kosmetik');
+    expect(first('Puzzle')).toBe('Hobby & Freizeitbedarf');
   });
-  it('lernt aus eigenen früheren Buchungen', () => {
-    const spende = ctx.categories.find((c) => c.name === 'Spende')!.id;
-    const history = buildHistory([tx('1', 'Bergwacht', spende), tx('2', 'Bergwacht', spende, '2030-04-01')]);
-    expect(first('bergw', history)).toBe('Spende');
-    expect(categoryForText('bergwacht', history, ctx.merchants)).toBe(spende);
+  it('ordnet die Beschreibung automatisch zu – Gegenstand vor Laden', () => {
+    const cat = (t: string) => ctx.catById.get(categoryForText(t, [], ctx.merchants, ctx.categories) ?? '')?.name;
+    expect(cat('Aldi')).toBe('Supermarkt');
+    expect(cat('Aldi Klopapier')).toBe('Haushaltsbedarf');
+    expect(cat('Müller Haarwachs')).toBe('Körperpflege & Kosmetik');
+    expect(cat('Müller')).toBe('Drogerie & Haushalt');
+    expect(cat('Zahnpastatube')).toBe('Körperpflege & Kosmetik');
+    expect(cat('Spende Tierheim')).toBe('Spenden');
+    expect(cat('Eintritt Freibad')).toBe('Ausflüge & Eintritte');
+    expect(cat('xyz')).toBeUndefined();
+  });
+  it('lernt aus eigenen früheren Buchungen und eigenen Stichwörtern', () => {
+    const spenden = ctx.categories.find((c) => c.name === 'Spenden')!.id;
+    const history = buildHistory([tx('1', 'Bergwacht', spenden), tx('2', 'Bergwacht', spenden, '2030-04-01')]);
+    expect(first('bergw', history)).toBe('Spenden');
+    expect(categoryForText('bergwacht', history, ctx.merchants)).toBe(spenden);
+    const hobby = ctx.categories.find((c) => c.name === 'Hobby & Freizeitbedarf')!;
+    const own = ctx.categories.map((c) => (c.id === hobby.id ? { ...c, keywords: ['Angelschein'] } : c));
+    expect(categoryForText('Angelschein 2030', [], ctx.merchants, own)).toBe(hobby.id);
   });
   it('liefert nichts bei leerer Eingabe und nichts Unpassendes', () => {
     expect(suggestCategories('', ctx, 'expense')).toEqual([]);
@@ -52,7 +81,7 @@ describe('Kategorie-Vorschläge', () => {
 describe('Vorschläge für Beschreibung / Laden', () => {
   it('schlägt frühere Eingaben und Läden vor, häufige zuerst, mit Kategorie und letztem Betrag', () => {
     const lm = ctx.categories.find((c) => c.name === 'Supermarkt')!.id;
-    const kl = ctx.categories.find((c) => c.name === 'Kleidung')!.id;
+    const kl = ctx.categories.find((c) => c.name === 'Kleidung & Schuhe')!.id;
     const history = buildHistory([
       tx('1', 'Hofladen Huber', lm, '2030-01-02', 500), tx('2', 'Hofladen Huber', lm, '2030-02-02', 650),
       tx('3', 'Hosen-Shop', kl, '2030-01-05'), tx('4', 'Ausgleich März', lm)
@@ -67,7 +96,7 @@ describe('Vorschläge für Beschreibung / Laden', () => {
   });
   it('häufigste Kategorie gewinnt', () => {
     const a = ctx.categories.find((c) => c.name === 'Supermarkt')!.id;
-    const b = ctx.categories.find((c) => c.name === 'Haushalt')!.id;
+    const b = ctx.categories.find((c) => c.name === 'Haushaltsbedarf')!.id;
     const h = buildHistory([tx('1', 'Markt X', a), tx('2', 'Markt X', a), tx('3', 'Markt X', b)]);
     expect(h[0].categoryId).toBe(a);
   });

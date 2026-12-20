@@ -387,3 +387,43 @@ table.cmp tr:last-child td { border-bottom: 0; }
 .paidask label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
 .paidrow { display: flex; gap: 8px; }
 .paidrow .input { flex: 1; min-width: 0; }
+
+/* Kategorien: Umstellung und ausgeblendete */
+.note.upgrade { margin-bottom: 12px; }
+.upgradeplan { margin-top: 8px; }
+.upgradeplan h4 { margin: 10px 0 4px; font-size: 13px; }
+.upgradeplan .small { line-height: 1.5; }
+details.hiddencats { margin-top: 10px; }
+details.hiddencats summary { cursor: pointer; font-size: 14px; font-weight: 700; color: var(--text-2); padding: 8px 0; }
+
+/* Kategorieauswahl zweistufig */
+.cattree { gap: 0; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; }
+.cattree .cgroup { display: block; padding: 0; border-bottom: 1px solid var(--line); }
+.cattree .cgroup:last-child { border-bottom: 0; }
+.catmain { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; min-height: 52px; border: 0; background: transparent; color: var(--text); }
+.catmain .ic { width: 24px; text-align: center; font-size: 18px; flex: none; }
+.catmain .grow { display: flex; flex-direction: column; min-width: 0; }
+.catmain .nm { font-weight: 700; font-size: 15px; }
+.catmain .hint { font-size: 12.5px; color: var(--muted); line-height: 1.35; margin-top: 1px; }
+.catmain .chev { color: var(--muted); font-size: 14px; }
+.catmain.on .nm { color: var(--accent); }
+.subchips { padding: 0 12px 12px 46px; }
+
+/* Erfassung: gewählte Kategorie, Bon aufteilen */
+.catchosen { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 10px 12px; text-align: left; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; font-weight: 700; }
+.catchosen .ic { font-size: 18px; width: 24px; text-align: center; }
+.catchosen .grow { min-width: 0; }
+.catchosen .small { color: var(--accent); font-weight: 700; white-space: nowrap; }
+.catchosen.empty { border-style: dashed; font-weight: 600; color: var(--text-2); }
+.catchosen.empty .small { color: var(--muted); font-weight: 500; }
+.linkbtn { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 14px; padding: 4px 2px 12px; }
+.split { border: 1px solid var(--line); border-radius: var(--r-ctl); padding: 10px 12px; margin-bottom: 12px; }
+.splithead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.splitpart { margin-bottom: 8px; }
+.splitrow { display: grid; grid-template-columns: auto 92px 1fr 36px; gap: 8px; align-items: center; }
+.splitrow .input { min-width: 0; }
+.catchip { min-height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2, rgba(127,127,127,.08)); color: var(--text); font-size: 13.5px; font-weight: 600; text-align: left; padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catchip.empty { border-style: dashed; color: var(--accent); }
+.splitrest { margin-top: 8px; font-size: 14px; color: var(--text-2); }
+.splitrest.neg { color: var(--neg); font-weight: 700; }
+.tripCat button + button { margin-left: 2px; }

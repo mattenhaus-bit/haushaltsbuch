@@ -200,7 +200,7 @@ describe('Monatsrechnung mit Datenbank (Beispieldaten)', () => {
     const { db } = await import('../db/schema');
     await A.addExpense({ amount: 60000, date: '2030-08-05', categoryId: 'exp-lebensmittel-supermarkt' });
     await A.addExpense({ amount: 30000, date: '2030-09-05', categoryId: 'exp-lebensmittel-supermarkt' });
-    await A.addExpense({ amount: 45000, date: '2030-10-05', categoryId: 'exp-lebensmittel-bauer-eier' });
+    await A.addExpense({ amount: 45000, date: '2030-10-05', categoryId: 'exp-lebensmittel-bäcker' });
     const p = planSuggestion('2030-11', await db.transactions.toArray(), await db.categories.toArray(), 'acc-giro');
     expect(p.get('exp-lebensmittel')).toBe(45000);
   });
@@ -364,5 +364,34 @@ describe('Topf-Füllstand', () => {
     expect(potPlan(pot([]), 50000, '2030-05').level).toBe('warn');
     expect(potPlan(pot([]), 87000, '2030-05').level).toBe('ok');
     expect(potPlan(pot([]), 120000, '2030-05').level).toBe('full');
+  });
+});
+
+describe('Bon aufteilen', () => {
+  beforeEach(async () => {
+    useTestDb(`split-${Math.random()}`);
+    await seedIfEmpty();
+  });
+  it('legt je Teil eine Ausgabe mit gemeinsamer Kennung an; Summe bleibt der Bon-Betrag', async () => {
+    const { db } = await import('../db/schema');
+    const ids = await A.addSplit({ date: '2030-04-04', text: 'Wocheneinkauf', parts: [{ amount: 4611, categoryId: 'exp-lebensmittel-supermarkt' }, { amount: 791, categoryId: 'exp-haus-haushalt' }] });
+    const txs = (await db.transactions.bulkGet(ids))!.map((t) => t!);
+    expect(txs).toHaveLength(2);
+    expect(new Set(txs.map((t) => t.splitId)).size).toBe(1);
+    expect(txs[0].splitId).toBeTruthy();
+    expect(txs.every((t) => t.text === 'Wocheneinkauf' && t.date === '2030-04-04' && t.month === '2030-04')).toBe(true);
+    expect(txs.reduce((s, t) => s + t.amount, 0)).toBe(5402);
+    const s = summarizeMonth('2030-04', await db.transactions.toArray(), 'acc-giro');
+    expect(s.expenses).toBe(5402);
+  });
+  it('Einkauf mit einem aufgeteilten Laden zählt als ein Laden', async () => {
+    const { db } = await import('../db/schema');
+    await A.addTrip('2030-04-05', [{ merchant: 'Markt A', amount: 3087, categoryId: 'exp-lebensmittel-supermarkt', splitId: 'x' }, { merchant: 'Markt A', amount: 523, categoryId: 'exp-haus-haushalt', splitId: 'x' }]);
+    const txs = (await db.transactions.toArray()).filter((t) => t.kind === 'expense');
+    expect(txs.every((t) => !t.tripId)).toBe(true);
+    await A.addTrip('2030-04-06', [{ merchant: 'Markt A', amount: 3087, splitId: 'y', categoryId: 'exp-lebensmittel-supermarkt' }, { merchant: 'Markt A', amount: 523, splitId: 'y', categoryId: 'exp-haus-haushalt' }, { merchant: 'Markt B', amount: 1229 }]);
+    const tour = (await db.transactions.toArray()).filter((t) => t.date === '2030-04-06');
+    expect(new Set(tour.map((t) => t.tripId)).size).toBe(1);
+    expect(tour[0].tripId).toBeTruthy();
   });
 });

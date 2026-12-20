@@ -13,6 +13,8 @@ const ImportSheet = lazy(() => import('./ImportSheet').then((m) => ({ default: m
 import { SyncCard } from './SyncCard';
 import { PotSheet } from './PotSheet';
 import { removeImport, type ImportLogEntry } from '../import/apply';
+import { applyCategoryUpgrade, categoryUsage, deleteCategory, hasCategoryV2, planCategoryUpgrade, PROTECTED_CATEGORIES } from '../db/categories';
+import { useLiveQuery } from 'dexie-react-hooks';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const GROUPS: [CategoryGroup, string][] = [['expense', 'Ausgaben'], ['income', 'Einnahmen'], ['bill', 'Fixkosten-Bereiche']];
@@ -27,6 +29,7 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
   const [importFile, setImportFile] = useState<File | null>(null);
   const imports = (d.settings.imports as ImportLogEntry[] | undefined) ?? [];
   const preBackup = d.settings['backup:vorImport'] as { at: string; json: string } | undefined;
+  const catBackup = d.settings['backup:vorKategorien'] as { at: string; json: string } | undefined;
 
   const theme = (d.settings.theme as string) ?? 'system';
   const shift = (d.settings.incomeShiftDay as number) ?? 25;
@@ -113,18 +116,32 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
             <div className="seg" style={{ marginBottom: 8 }}>
               {GROUPS.map(([g, l]) => <button key={g} className={catGroup === g ? 'on' : ''} onClick={() => setCatGroup(g)}>{l}</button>)}
             </div>
-            {mains.map((c) => (
+            {catGroup === 'expense' && !hasCategoryV2([...d.catById.values()]) && <CategoryUpgradeCard d={d} toast={toast} />}
+            {mains.filter((c) => !c.archived).map((c) => (
               <div key={c.id}>
                 <div className="row click" {...pressable(() => setCat(c))} style={{ opacity: c.archived ? 0.45 : 1 }}>
                   <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
                   <span className="grow title">{c.name}{c.archived ? ' (archiviert)' : ''}</span>
                   {catGroup === 'expense' && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setCat({ group: c.group, parentId: c.id }); }}>+ Unter</button>}
                 </div>
+                {c.hint && <div className="small muted" style={{ padding: '0 0 6px 44px', marginTop: -4 }}>{c.hint}</div>}
                 {d.categories.filter((s) => s.parentId === c.id).map((s) => (
                   <div className="row click" key={s.id} {...pressable(() => setCat(s))} style={{ paddingLeft: 44, opacity: s.archived ? 0.45 : 1 }}>
                     <span className="grow small">{s.name}{s.archived ? ' (archiviert)' : ''}</span>
                   </div>
                 ))}
+            {mains.some((c) => c.archived) && (
+              <details className="hiddencats">
+                <summary>Ausgeblendet ({mains.filter((c) => c.archived).length}) – antippen zum Einblenden</summary>
+                {mains.filter((c) => c.archived).map((c) => (
+                  <div className="row" key={c.id}>
+                    <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
+                    <div className="grow"><div className="title">{c.name}</div>{c.hint && <div className="sub">{c.hint}</div>}</div>
+                    <button className="btn sm" onClick={async () => { await A.saveCategory({ ...c, archived: 0 }); toast(`${c.name} eingeblendet`); }}>Einblenden</button>
+                  </div>
+                ))}
+              </details>
+            )}
               </div>
             ))}
           </div>
@@ -185,6 +202,12 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
                 <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Import', text: preBackup.json })}>Wiederherstellen …</button>
               </div>
             )}
+            {catBackup && (
+              <div className="small muted" style={{ marginTop: 10 }}>
+                Automatische Sicherung vor der Kategorien-Umstellung: {new Date(catBackup.at).toLocaleString('de-DE')}{' '}
+                <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Kategorien-Umstellung', text: catBackup.json })}>Wiederherstellen …</button>
+              </div>
+            )}
             {pending && (
               <div className="note" style={{ marginTop: 10 }}>
                 „{pending.name}“ ersetzt <strong>alle aktuellen Daten</strong>. Tipp: vorher selbst eine Sicherung herunterladen.
@@ -195,13 +218,13 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
               </div>
             )}
           </div>
-          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.8</p>
+          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.9</p>
         </div>
       </div>
 
       {pot && <PotSheet d={d} pot={pot === 'new' ? undefined : pot} onClose={() => setPot(null)} />}
       {acc && <AccountSheet acc={acc} onClose={() => setAcc(null)} />}
-      {cat && <CategorySheet d={d} cat={cat} onClose={() => setCat(null)} />}
+      {cat && <CategorySheet d={d} cat={cat} toast={toast} onClose={() => setCat(null)} />}
       {importFile && <Suspense fallback={null}><ImportSheet d={d} file={importFile} log={imports} onClose={() => setImportFile(null)} onDone={(m) => { setImportFile(null); toast(m); }} /></Suspense>}
       {merch && <MerchantSheet d={d} m={merch === 'new' ? undefined : merch} onClose={() => setMerch(null)} />}
     </>
@@ -224,35 +247,62 @@ function AccountSheet({ acc, onClose }: { acc: Account; onClose: () => void }) {
   );
 }
 
-function CategorySheet({ d, cat, onClose }: { d: AppData; cat: Partial<Category>; onClose: () => void }) {
+function CategorySheet({ d, cat, onClose, toast }: { d: AppData; cat: Partial<Category>; onClose: () => void; toast: (m: string) => void }) {
   const [name, setName] = useState(cat.name ?? '');
   const [icon, setIcon] = useState(cat.icon ?? '');
+  const [hint, setHint] = useState(cat.hint ?? '');
+  const [keywords, setKeywords] = useState((cat.keywords ?? []).join(', '));
   const [mergeTo, setMergeTo] = useState('');
   const group = cat.group ?? 'expense';
   const parent = cat.parentId ? d.catById.get(cat.parentId) : undefined;
+  const subs = cat.id ? d.categories.filter((c) => c.parentId === cat.id) : [];
+  const ids = new Set([cat.id, ...subs.map((c) => c.id)]);
+  const usage = useLiveQuery(() => (cat.id ? categoryUsage(cat.id) : undefined), [cat.id]);
+  const used = usage?.total ?? 0;
+  const usedLabel = usage ? [usage.txs && `${usage.txs} Buchung${usage.txs === 1 ? '' : 'en'}`, usage.recurring && `${usage.recurring} Fixkosten`, usage.budgets && `${usage.budgets} Planwert${usage.budgets === 1 ? '' : 'e'}`].filter(Boolean).join(', ') : '';
   const save = async (archived?: 0 | 1) => {
     if (!name.trim()) return;
-    await A.saveCategory({ ...cat, group, name: name.trim(), icon: icon || undefined, archived: archived ?? cat.archived });
+    const kw = keywords.split(',').map((k) => k.trim()).filter(Boolean);
+    await A.saveCategory({ ...cat, group, name: name.trim(), icon: icon || undefined, hint: hint.trim() || undefined, keywords: kw.length ? kw : undefined, archived: archived ?? cat.archived });
     onClose();
   };
-  const used = cat.id ? d.txs.filter((t) => t.categoryId === cat.id).length : 0;
+  const remove = async () => {
+    try {
+      await deleteCategory(cat.id!, used ? mergeTo : undefined);
+      toast(used ? `${cat.name} gelöscht – ${usedLabel} übertragen` : `${cat.name} gelöscht`);
+      onClose();
+    } catch (e) { toast((e as Error).message); }
+  };
   return (
     <Sheet title={cat.id ? 'Kategorie bearbeiten' : parent ? `Neue Unterkategorie von ${parent.name}` : 'Neue Kategorie'} onClose={onClose}>
       <div className="flex">
         {!cat.parentId && <div style={{ width: 80 }}><Field label="Symbol"><input className="input" value={icon} onChange={(e) => setIcon(e.target.value)} placeholder="🙂" /></Field></div>}
         <div className="grow"><Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></Field></div>
       </div>
+      {!cat.parentId && group === 'expense' && (
+        <Field label="Was gehört hier rein? (wird bei der Auswahl angezeigt)"><input className="input" value={hint} onChange={(e) => setHint(e.target.value)} placeholder="z. B. Futter, Tierarzt, Zubehör" /></Field>
+      )}
+      {group !== 'bill' && (
+        <Field label="Eigene Stichwörter (mit Komma getrennt)"><input className="input" value={keywords} onChange={(e) => setKeywords(e.target.value)} placeholder="z. B. Verein, Kurs" /></Field>
+      )}
       <button className="btn primary block" onClick={() => save()} disabled={!name.trim()}>Speichern</button>
-      {cat.id && (
-        <>
-          <button className="btn block" style={{ marginTop: 8 }} onClick={() => save(cat.archived ? 0 : 1)}>{cat.archived ? 'Wieder aktivieren' : 'Archivieren (ausblenden, Daten bleiben)'}</button>
-          <div className="card" style={{ marginTop: 14 }}>
-            <Field label={`Zusammenführen in … (${used} Buchungen werden umgehängt)`}>
-              <CategoryPicker d={d} group={group} value={mergeTo} onChange={setMergeTo} />
-            </Field>
-            <button className="btn block" disabled={!mergeTo || mergeTo === cat.id} onClick={async () => { await A.mergeCategory(cat.id!, mergeTo); onClose(); }}>Zusammenführen</button>
-          </div>
-        </>
+      {cat.id && !PROTECTED_CATEGORIES.includes(cat.id) && (
+        <div className="dangerzone">
+          <h3>Kategorie nicht mehr nötig?</h3>
+          <button className="btn block" onClick={() => save(cat.archived ? 0 : 1)}>{cat.archived ? 'Wieder einblenden' : 'Ausblenden'}</button>
+          <p className="small muted">Ausgeblendet erscheint sie nicht mehr bei der Auswahl; bisherige Buchungen bleiben unverändert.</p>
+          {!usage && cat.id ? null : used === 0 ? (
+            <ConfirmButton className="btn danger block" label="Löschen" confirmLabel="Wirklich löschen?" onConfirm={remove} />
+          ) : (
+            <>
+              <Field label={`Löschen – ${usedLabel}${subs.length ? ' (inkl. Unterkategorien)' : ''} übertragen nach …`}>
+                <CategoryPicker d={d} group={group} value={mergeTo} onChange={setMergeTo} />
+              </Field>
+              <ConfirmButton className="btn danger block" label="Löschen und übertragen" confirmLabel="Wirklich löschen?"
+                disabled={!mergeTo || ids.has(mergeTo)} onConfirm={remove} />
+            </>
+          )}
+        </div>
       )}
     </Sheet>
   );
@@ -277,5 +327,30 @@ function MerchantSheet({ d, m, onClose }: { d: AppData; m?: MerchantRule; onClos
       <button className="btn primary block" onClick={save} disabled={!label.trim()}>Speichern</button>
       {m && <button className="btn danger block" style={{ marginTop: 8 }} onClick={async () => { await db.merchants.put(await stamp({ ...m, deleted: 1 as const })); onClose(); }}>Löschen</button>}
     </Sheet>
+  );
+}
+
+/** Umstellung bestehender Daten auf die neuen Standard-Kategorien – mit Vorschau */
+function CategoryUpgradeCard({ d, toast }: { d: AppData; toast: (m: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const plan = planCategoryUpgrade(d.categories, d.txs);
+  return (
+    <div className="note upgrade">
+      <b>Neue Standard-Kategorien verfügbar</b>
+      <p className="small" style={{ margin: '4px 0 8px' }}>Übersichtlicher und allgemeiner (z. B. eigene Kategorien für Drogerie & Haushalt, Essen gehen, Spenden). Deine Buchungen wandern mit, eigene Kategorien bleiben. Vorher wird automatisch eine Sicherung angelegt.</p>
+      <button className="btn sm" onClick={() => setOpen(!open)}>{open ? 'Vorschau schließen' : 'Vorschau ansehen'}</button>
+      {open && (
+        <div className="upgradeplan">
+          {plan.merges.length > 0 && <><h4>Wird zusammengelegt</h4>{plan.merges.map((m) => <div key={m.from} className="small">{m.from} → <b>{m.to}</b> ({m.count} Buchungen)</div>)}</>}
+          {plan.renames.length > 0 && <><h4>Neuer Name oder Platz</h4>{plan.renames.map((r) => <div key={r.id} className="small">{r.from} → <b>{r.to}</b></div>)}</>}
+          {plan.added.length > 0 && <><h4>Kommt neu dazu</h4><div className="small">{plan.added.join(' · ')}</div></>}
+          {plan.kept.length > 0 && <><h4>Bleibt wie bisher (deine eigenen)</h4><div className="small">{plan.kept.join(' · ')}</div></>}
+          <p className="small muted" style={{ margin: '8px 0 0' }}>Kinder, Haustiere und Bildung kommen ausgeblendet dazu und lassen sich bei Bedarf einblenden.</p>
+        </div>
+      )}
+      <ConfirmButton className="btn primary block" style={{ marginTop: 10 }} label={busy ? 'Stelle um …' : 'Jetzt umstellen'} confirmLabel="Wirklich umstellen?" disabled={busy}
+        onConfirm={async () => { setBusy(true); try { await applyCategoryUpgrade(); toast('Kategorien umgestellt – Sicherung liegt unter „Datensicherung“'); } catch (e) { toast((e as Error).message); } finally { setBusy(false); } }} />
+    </div>
   );
 }

@@ -66,7 +66,7 @@ export function Transactions({ d, month, setMonth, onEdit }: { d: AppData; month
                 <div className="row click" key={t.id} {...pressable(() => onEdit(t))}>
                   <span className="cico" style={{ background: catTint(t.kind === 'transfer' ? '#8a93a3' : catColor(d, t.categoryId)) }}>{t.kind === 'transfer' ? '⇄' : catIcon(d, t.categoryId)}</span>
                   <div className="grow">
-                    <div className="title">{title(t)}{t.tripId && <span className="muted small"> · Einkaufstour</span>}</div>
+                    <div className="title">{title(t)}{t.splitId ? <span className="muted small"> · aufgeteilt</span> : t.tripId && <span className="muted small"> · Einkaufstour</span>}</div>
                     <div className="sub">{subtitle(t)}</div>
                   </div>
                   <Money c={sign(t) === 0 ? t.amount : sign(t) * t.amount} sign={sign(t) !== 0} className="amt" />

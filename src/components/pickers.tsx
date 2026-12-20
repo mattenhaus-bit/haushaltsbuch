@@ -20,18 +20,19 @@ export function SuggestList<T>({ items, render, onPick, label }: {
 }
 
 /**
- * Kategorieauswahl:
- * - Suchfeld mit Vorschlägen (Name, Stichwort wie „Kirche“ → Spende, eigene frühere Buchungen)
- * - häufig genutzte Kategorien inkl. Unterkategorien als Schnellauswahl
- * - „Alle Kategorien“ als übersichtlicher Baum (Hauptkategorie mit ihren Unterkategorien)
+ * Kategorieauswahl (für das Handy gebaut):
+ * - Suchfeld mit Vorschlägen (Name, Stichwort, Läden, eigene frühere Buchungen)
+ * - häufig genutzte Kategorien als Schnellauswahl
+ * - „Alle Kategorien“ zweistufig: Hauptkategorien mit kurzer Erklärung, Antippen klappt die Unterkategorien auf
  */
-export function CategoryPicker({ d, group, value, onChange, top, history }: {
-  d: AppData; group: 'expense' | 'income' | 'bill'; value?: string; onChange: (id: string) => void; top?: string[]; history?: HistoryItem[];
+export function CategoryPicker({ d, group, value, onChange, top, history, showSelected = true }: {
+  d: AppData; group: 'expense' | 'income' | 'bill'; value?: string; onChange: (id: string) => void; top?: string[]; history?: HistoryItem[]; showSelected?: boolean;
 }) {
   const [q, setQ] = useState('');
   const [showAll, setShowAll] = useState(!top);
-  const mains = d.categories.filter((c) => c.group === group && !c.parentId && !c.archived && !c.deleted);
   const cur = value ? d.catById.get(value) : undefined;
+  const [openMain, setOpenMain] = useState<string | undefined>(cur?.parentId ?? (cur && !cur.parentId ? cur.id : undefined));
+  const mains = d.categories.filter((c) => c.group === group && !c.parentId && !c.archived && !c.deleted);
   const hits = useMemo(() => suggestCategories(q, d, group, history, 6), [q, d, group, history]);
   const icon = (id: string) => {
     const c = d.catById.get(id);
@@ -47,14 +48,14 @@ export function CategoryPicker({ d, group, value, onChange, top, history }: {
 
   return (
     <div className="catpicker">
-      {cur && (
+      {showSelected && cur && (
         <div className="catsel">
           <span className="ic">{icon(cur.id)}</span>
           <span className="grow">{catPath(cur, d.catById)}</span>
         </div>
       )}
       <input className="input" type="search" enterKeyHint="done" value={q} onChange={(e) => setQ(e.target.value)}
-        placeholder="Kategorie suchen – z. B. Spende, Tanken, Pizza" aria-label="Kategorie suchen" autoComplete="off" />
+        placeholder="Kategorie suchen – z. B. Kino, Tanken, Shampoo" aria-label="Kategorie suchen" autoComplete="off" />
       {q ? (
         hits.length ? (
           <SuggestList label="Passende Kategorien" items={hits} onPick={(h) => pick(h.id)} render={(h) => (
@@ -64,8 +65,8 @@ export function CategoryPicker({ d, group, value, onChange, top, history }: {
               {h.reason && <span className="small muted">„{h.reason}“</span>}
             </>
           )} />
-        ) : <div className="small muted" style={{ padding: '8px 2px' }}>Nichts gefunden – wähle unten unter „Alle Kategorien“.</div>
-      ) : quick.length > 0 && !showAll && !value && (
+        ) : <div className="small muted" style={{ padding: '8px 2px' }}>Nichts gefunden – wähle unten unter „Alle Kategorien“ oder nimm „Sonstiges“.</div>
+      ) : quick.length > 0 && !showAll && (
         <div className="chips" style={{ marginTop: 8 }}>{quick.map(chip)}</div>
       )}
       {top && (
@@ -77,14 +78,27 @@ export function CategoryPicker({ d, group, value, onChange, top, history }: {
         <div className="cattree">
           {mains.map((m) => {
             const subs = d.categories.filter((c) => c.parentId === m.id && !c.archived && !c.deleted);
+            const open = openMain === m.id;
+            const inside = value === m.id || subs.some((s) => s.id === value);
             return (
-              <div className="cgroup" key={m.id}>
-                <button type="button" className={`chip main ${value === m.id ? 'on' : ''}`} onClick={() => pick(m.id)}>
-                  {m.icon} {m.name}
+              <div className={`cgroup ${open ? 'open' : ''}`} key={m.id}>
+                <button type="button" className={`catmain ${inside ? 'on' : ''}`} aria-expanded={subs.length ? open : undefined}
+                  onClick={() => (subs.length ? setOpenMain(open ? undefined : m.id) : pick(m.id))}>
+                  <span className="ic">{m.icon}</span>
+                  <span className="grow">
+                    <span className="nm">{m.name}</span>
+                    {m.hint && <span className="hint">{m.hint}</span>}
+                  </span>
+                  {subs.length > 0 && <span className="chev" aria-hidden="true">{open ? '▾' : '▸'}</span>}
                 </button>
-                {subs.map((s) => (
-                  <button type="button" key={s.id} className={`chip sub ${value === s.id ? 'on' : ''}`} onClick={() => pick(s.id)}>{s.name}</button>
-                ))}
+                {open && subs.length > 0 && (
+                  <div className="chips subchips">
+                    <button type="button" className={`chip ${value === m.id ? 'on' : ''}`} onClick={() => pick(m.id)}>Allgemein</button>
+                    {subs.map((s) => (
+                      <button type="button" key={s.id} className={`chip ${value === s.id ? 'on' : ''}`} onClick={() => pick(s.id)}>{s.name}</button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}

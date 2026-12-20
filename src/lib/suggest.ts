@@ -17,42 +17,60 @@ export function norm(s: string): string {
 }
 
 /**
- * Eingebaute Stichwörter je Kategoriename (Haupt- oder Unterkategorie).
- * Greift auch für selbst angelegte Kategorien mit demselben Namen.
+ * Eingebaute Stichwörter je Kategoriename (Haupt- oder Unterkategorie), bewusst allgemein gehalten.
+ * Greift auch für selbst angelegte Kategorien mit demselben Namen. Eigene Stichwörter kann jeder
+ * Nutzer zusätzlich je Kategorie hinterlegen (Feld „keywords“).
  */
 const KEYWORDS: Record<string, string[]> = {
-  lebensmittel: ['einkauf', 'essen', 'getraenke', 'markt', 'discounter', 'lebensmittel'],
+  'lebensmittel getraenke': ['lebensmittel', 'einkauf', 'wocheneinkauf', 'obst', 'gemuese', 'fleisch', 'wurst', 'kaese', 'metzger', 'metzgerei', 'markt', 'wochenmarkt'],
   supermarkt: ['supermarkt', 'discounter', 'wocheneinkauf'],
-  'bauer eier': ['eier', 'hofladen', 'bauer', 'milch', 'direktvermarkter'],
-  baecker: ['brot', 'broetchen', 'semmel', 'brezen', 'kuchen', 'baeckerei', 'konditorei'],
-  mobilitaet: ['auto', 'bahn', 'zug', 'bus', 'ticket', 'fahrt', 'taxi', 'maut', 'vignette'],
-  tanken: ['benzin', 'diesel', 'sprit', 'tankstelle', 'super', 'e10', 'laden strom', 'ladesaeule'],
-  auto: ['werkstatt', 'reifen', 'inspektion', 'tuev', 'oel', 'waschanlage', 'autowaesche', 'reparatur', 'ersatzteil'],
-  parken: ['parkhaus', 'parkschein', 'parkplatz', 'parkgebuehr'],
-  'haus garten': ['baumarkt', 'werkzeug', 'moebel', 'deko'],
-  hauswartung: ['handwerker', 'reparatur', 'heizung', 'wartung', 'kaminkehrer', 'installateur'],
-  garten: ['erde', 'duenger', 'rasen', 'gartencenter', 'samen'],
-  pflanzen: ['blumen', 'pflanze', 'gaertnerei'],
-  haushalt: ['putzmittel', 'drogerie', 'waschmittel', 'kuechen', 'geschirr', 'batterien', 'gluehbirne'],
-  freizeit: ['hobby', 'freizeit'],
-  aktivitaeten: ['eintritt', 'museum', 'zoo', 'schwimmbad', 'therme', 'ausflug', 'kletter', 'ski', 'lift'],
-  unterhaltung: ['kino', 'buch', 'spiel', 'konzert', 'theater', 'film', 'musik', 'zeitschrift'],
-  'ausgehen freunde': ['bar', 'kneipe', 'party', 'feier', 'fest', 'disco', 'club'],
-  'essen gehen': ['restaurant', 'pizza', 'doener', 'imbiss', 'cafe', 'kaffee', 'mittagessen', 'lieferdienst', 'burger', 'eis', 'wirtshaus', 'kantine'],
-  'geschenke spenden': ['geschenk', 'spende'],
-  'geschenke feiern': ['geschenk', 'geburtstag', 'hochzeit', 'taufe', 'weihnachten', 'mitbringsel', 'gutschein'],
-  spende: ['spende', 'spenden', 'kirche', 'kollekte', 'verein', 'hilfe', 'charity', 'rotes kreuz', 'unicef', 'tierheim', 'sammlung'],
-  'gesundheit sport': ['apotheke', 'arzt', 'medikament', 'zahnarzt', 'brille', 'fitness', 'sport', 'physio', 'massage', 'friseur'],
-  kleidung: ['schuhe', 'hose', 'jacke', 'shirt', 'mode', 'kleid', 'socken'],
-  elektronik: ['handy', 'computer', 'kabel', 'laptop', 'tablet', 'zubehoer', 'technik', 'smartphone'],
-  urlaub: ['hotel', 'reise', 'flug', 'ferienwohnung', 'urlaub', 'camping', 'booking'],
+  baecker: ['brot', 'broetchen', 'semmel', 'brezel', 'breze', 'kuchen', 'baeckerei', 'konditorei', 'torte'],
+  getraenke: ['getraenke', 'wasser', 'saft', 'bier', 'wein', 'sprudel', 'getraenkekasten', 'pfand'],
+  'drogerie haushalt': ['drogerie'],
+  'koerperpflege kosmetik': ['shampoo', 'duschgel', 'seife', 'zahnpasta', 'zahnbuerste', 'deo', 'creme', 'kosmetik', 'makeup', 'schminke', 'haarwachs', 'haargel', 'haarspray', 'rasierer', 'parfum', 'sonnencreme', 'hygiene', 'nagellack', 'wattepads'],
+  haushaltsbedarf: ['putzmittel', 'reiniger', 'spuelmittel', 'waschmittel', 'weichspueler', 'toilettenpapier', 'klopapier', 'kuechenrolle', 'taschentuecher', 'muellbeutel', 'schwamm', 'batterien', 'gluehbirne', 'alufolie', 'frischhaltefolie', 'backpapier'],
+  friseur: ['friseur', 'frisoer', 'haarschnitt', 'barbier', 'barber'],
+  'essen gehen': ['restaurant', 'pizza', 'pizzeria', 'doener', 'imbiss', 'cafe', 'mittagessen', 'abendessen', 'lieferdienst', 'burger', 'eisdiele', 'bar', 'kneipe', 'kantine', 'sushi', 'brunch', 'gaststaette', 'wirtshaus', 'biergarten', 'essen gehen'],
+  mobilitaet: ['auto', 'fahrt'],
+  'tanken laden': ['tanken', 'benzin', 'diesel', 'sprit', 'tankstelle', 'ladesaeule', 'adblue'],
+  'werkstatt wartung': ['werkstatt', 'reifen', 'reifenwechsel', 'inspektion', 'tuev', 'oelwechsel', 'autowaesche', 'waschanlage', 'scheibenwischer'],
+  'bus bahn': ['bus', 'bahn', 'zug', 'fahrkarte', 'bahnticket', 'deutschlandticket', 'nahverkehr', 'ubahn', 'sbahn', 'tram', 'taxi'],
+  parken: ['parken', 'parkhaus', 'parkschein', 'parkplatz', 'parkgebuehr'],
+  'wohnen garten': ['wohnen'],
+  einrichtung: ['moebel', 'deko', 'dekoration', 'lampe', 'teppich', 'vorhang', 'bettwaesche', 'handtuch', 'geschirr', 'kissen', 'regal'],
+  'baumarkt reparaturen': ['baumarkt', 'werkzeug', 'schrauben', 'farbe', 'handwerker', 'reparatur', 'material'],
+  garten: ['garten', 'erde', 'blumenerde', 'duenger', 'rasen', 'samen', 'pflanzen', 'blumen', 'gartencenter', 'gaertnerei'],
+  freizeit: ['freizeit'],
+  'ausfluege eintritte': ['ausflug', 'eintritt', 'zoo', 'tierpark', 'freizeitpark', 'museum', 'schwimmbad', 'freibad', 'hallenbad', 'therme', 'sauna', 'minigolf', 'bowling', 'ausstellung'],
+  'kultur veranstaltungen': ['kino', 'konzert', 'theater', 'oper', 'festival', 'veranstaltung', 'kabarett', 'musical', 'stadion', 'show'],
+  'sport fitness': ['sport', 'fitness', 'fitnessstudio', 'vereinsbeitrag', 'sportschuhe', 'trikot', 'yoga'],
+  'hobby freizeitbedarf': ['hobby', 'basteln', 'bastelbedarf', 'spiel', 'spiele', 'puzzle', 'wolle', 'naehen', 'angeln', 'modellbau', 'instrument', 'malen'],
+  medien: ['buch', 'buecher', 'zeitschrift', 'zeitung', 'film', 'dvd', 'musik', 'hoerbuch', 'videospiel', 'game'],
+  'urlaub reisen': ['urlaub', 'reise'],
+  unterkunft: ['hotel', 'ferienwohnung', 'pension', 'hostel', 'unterkunft', 'camping', 'campingplatz'],
+  anreise: ['flug', 'flughafen', 'mietwagen', 'fernbus', 'anreise', 'faehre'],
+  'unternehmungen vor ort': ['souvenir', 'stadtfuehrung'],
+  'kleidung schuhe': ['kleidung', 'schuhe', 'hose', 'jacke', 'shirt', 'pullover', 'kleid', 'socken', 'unterwaesche', 'mantel', 'muetze', 'tasche', 'guertel'],
+  gesundheit: ['gesundheit'],
+  apotheke: ['apotheke', 'medikament', 'medikamente', 'tabletten', 'salbe', 'pflaster'],
+  'arzt behandlung': ['arzt', 'zahnarzt', 'praxis', 'zuzahlung', 'behandlung', 'physiotherapie', 'physio', 'heilpraktiker', 'massage'],
+  'brille hilfsmittel': ['brille', 'kontaktlinsen', 'optiker', 'hoergeraet', 'hilfsmittel'],
+  'geschenke feiern': ['geschenk', 'geschenke', 'geburtstag', 'hochzeit', 'taufe', 'weihnachten', 'mitbringsel', 'gutschein', 'feier', 'party', 'blumenstrauss'],
+  spenden: ['spende', 'spenden', 'kirche', 'kollekte', 'hilfsorganisation', 'sammlung', 'charity'],
+  technik: ['handy', 'smartphone', 'computer', 'laptop', 'tablet', 'kabel', 'ladegeraet', 'kopfhoerer', 'fernseher', 'software', 'zubehoer', 'elektronik', 'drucker', 'druckerpatrone'],
+  kinder: ['kinder', 'kita', 'kindergarten', 'schule', 'spielzeug', 'windeln', 'babysitter', 'kinderkleidung', 'schulsachen'],
+  haustiere: ['tierfutter', 'futter', 'hund', 'katze', 'tierarzt', 'katzenstreu', 'leine'],
+  bildung: ['kurs', 'weiterbildung', 'seminar', 'lehrbuch', 'studium', 'schulung', 'volkshochschule'],
   sonstiges: ['sonstiges', 'diverses'],
   arbeitseinkommen: ['gehalt', 'lohn', 'arbeit'],
   nebenbeschaeftigungen: ['nebenjob', 'minijob', 'honorar'],
   zinsen: ['zinsen', 'dividende', 'ertrag'],
   finanzamt: ['steuer', 'erstattung', 'steuererstattung'],
-  'sonstige einnahmen': ['verkauf', 'kleinanzeigen', 'geschenk', 'rueckzahlung']
+  'sonstige einnahmen': ['verkauf', 'kleinanzeigen', 'rueckzahlung']
 };
+
+/** Stichwörter einer Kategorie: eingebaute + eigene */
+const keywordsOf = (c: Category) => [...(KEYWORDS[norm(c.name)] ?? []), ...(c.keywords ?? []).map(norm).filter(Boolean)];
 
 export interface CatHit { id: string; reason?: string }
 
@@ -139,15 +157,24 @@ export function suggestCategories(query: string, ctx: Ctx, group: 'expense' | 'i
     const cur = score.get(id);
     if (!cur || s > cur.s) score.set(id, { s, reason: reason ?? cur?.reason });
   };
+  // 1) Name der Kategorie selbst (stärkster Treffer)
+  const direct = new Set<string>();
   for (const c of ctx.categories) {
     if (c.group !== group || c.archived || c.deleted) continue;
-    const parent = c.parentId ? ctx.catById.get(c.parentId) : undefined;
-    const m = Math.max(matches(query, c.name), parent ? matches(query, `${parent.name} ${c.name}`) : 0);
-    if (m) add(c.id, 100 + m * 10 + (c.parentId ? 1 : 0));
-    for (const k of KEYWORDS[norm(c.name)] ?? []) {
+    const m = matches(query, c.name);
+    if (m) { add(c.id, 120 + m * 10 + (c.parentId ? 1 : 0)); direct.add(c.id); }
+    for (const k of keywordsOf(c)) {
       const km = matches(query, k);
       if (km) add(c.id, 80 + km * 5 + (c.parentId ? 2 : 0), k);
     }
+  }
+  // 2) Nur über den Namen der Hauptkategorie gefunden: schwach – und gar nicht, wenn die Hauptkategorie
+  //    selbst schon passt (sonst erscheinen alle Geschwister, z. B. dreimal „… & Spenden“)
+  for (const c of ctx.categories) {
+    if (c.group !== group || c.archived || c.deleted || !c.parentId || direct.has(c.id) || direct.has(c.parentId)) continue;
+    const parent = ctx.catById.get(c.parentId);
+    const m = parent ? matches(query, `${parent.name} ${c.name}`) : 0;
+    if (m) add(c.id, 30 + m * 5);
   }
   for (const r of ctx.merchants) {
     const m = Math.max(matches(query, r.label), matches(query, r.pattern));
@@ -163,13 +190,41 @@ export function suggestCategories(query: string, ctx: Ctx, group: 'expense' | 'i
     .map(([id, v]) => ({ id, reason: v.reason }));
 }
 
-/** Kategorie zu einer Beschreibung/einem Laden: zuerst eigene frühere Buchungen, dann Läden-Regeln */
-export function categoryForText(text: string, history: HistoryItem[], merchants: MerchantRule[]): string | undefined {
+/** Wörter eines Textes, die ein Stichwort bzw. einen Kategorienamen eindeutig treffen */
+function keywordCategory(text: string, categories: Category[], group: 'expense' | 'income' | 'bill', skip: string[] = []): string | undefined {
+  const words = norm(text).split(' ').filter((w) => w.length >= 3 && !skip.includes(w));
+  if (!words.length) return undefined;
+  const full = ` ${norm(text)} `;
+  let best: { id: string; s: number } | undefined;
+  for (const c of categories) {
+    if (c.group !== group || c.archived || c.deleted) continue;
+    for (const k of [...keywordsOf(c), norm(c.name)]) {
+      if (!k) continue;
+      const hit = k.includes(' ') ? full.includes(` ${k} `) : words.some((w) => w === k || (k.length >= 5 && w.startsWith(k)));
+      if (!hit) continue;
+      const s = k.length + (c.parentId ? 2 : 0); // spezifischere Treffer bevorzugen
+      if (!best || s > best.s) best = { id: c.id, s };
+    }
+  }
+  return best?.id;
+}
+
+/**
+ * Kategorie zu einer Beschreibung/einem Laden:
+ * 1. genau so schon einmal gebucht → dieselbe Kategorie
+ * 2. ein Gegenstand im Text passt zu einem Stichwort (z. B. „Aldi Klopapier“ → Haushaltsbedarf)
+ * 3. Laden-Regel (z. B. „Aldi“ → Supermarkt)
+ */
+export function categoryForText(text: string, history: HistoryItem[], merchants: MerchantRule[], categories?: Category[]): string | undefined {
   const key = norm(text);
   if (!key) return undefined;
   const exact = history.find((h) => norm(h.text) === key && h.categoryId);
   if (exact) return exact.categoryId;
   const t = text.toLowerCase();
-  const rule = [...merchants].sort((a, b) => b.pattern.length - a.pattern.length).find((r) => t.includes(r.pattern));
+  const rule = [...merchants].filter((r) => !r.deleted).sort((a, b) => b.pattern.length - a.pattern.length).find((r) => t.includes(r.pattern));
+  if (categories) {
+    const kw = keywordCategory(text, categories, 'expense', rule ? [norm(rule.pattern)] : []);
+    if (kw) return kw;
+  }
   return rule?.categoryId;
 }

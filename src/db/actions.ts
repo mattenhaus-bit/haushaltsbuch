@@ -68,7 +68,7 @@ export async function categorizeMerchant(text: string): Promise<string | undefin
 }
 
 export interface ExpenseInput {
-  amount: Cents; categoryId?: string; date: Day; text?: string; merchant?: string; potId?: string; tripId?: string;
+  amount: Cents; categoryId?: string; date: Day; text?: string; merchant?: string; potId?: string; tripId?: string; splitId?: string;
 }
 
 async function expenseTx(e: ExpenseInput): Promise<Transaction> {
@@ -80,7 +80,7 @@ async function expenseTx(e: ExpenseInput): Promise<Transaction> {
   return stamp<Transaction>({
     kind: 'expense', date: e.date, month: monthOf(e.date), amount: e.amount, accountId,
     categoryId: e.categoryId, text: e.text?.trim() || undefined, merchant: e.merchant?.trim() || undefined,
-    potId: e.potId || undefined, tripId: e.tripId
+    potId: e.potId || undefined, tripId: e.tripId, splitId: e.splitId
   });
 }
 
@@ -90,16 +90,33 @@ export async function addExpense(e: ExpenseInput) {
   return tx.id;
 }
 
-/** Einkaufstour: mehrere Läden mit gemeinsamem Datum (ersetzt die „Sammelsumme“ aus Excel) */
-export async function addTrip(date: Day, rows: { merchant: string; amount: Cents; categoryId?: string; text?: string }[]) {
-  const tripId = rows.length > 1 ? newId() : undefined;
+/** Einkaufstour: mehrere Läden mit gemeinsamem Datum (ersetzt die „Sammelsumme“ aus Excel).
+ *  Zeilen mit gleicher splitId gehören zu einem aufgeteilten Bon. */
+export async function addTrip(date: Day, rows: { merchant: string; amount: Cents; categoryId?: string; text?: string; splitId?: string }[]) {
+  // Einkaufstour erst ab zwei Läden (ein aufgeteilter Bon zählt als ein Laden)
+  const shops = rows.filter((r) => !r.splitId).length + new Set(rows.filter((r) => r.splitId).map((r) => r.splitId)).size;
+  const tripId = shops > 1 ? newId() : undefined;
   const txs: Transaction[] = [];
   for (const r of rows) {
     const categoryId = r.categoryId ?? (await categorizeMerchant(r.merchant)) ?? 'exp-sonstiges';
-    txs.push(await expenseTx({ amount: r.amount, date, merchant: r.merchant, text: r.text, categoryId, tripId }));
+    txs.push(await expenseTx({ amount: r.amount, date, merchant: r.merchant, text: r.text, categoryId, tripId, splitId: r.splitId }));
   }
   await db.transactions.bulkPut(txs);
   return txs.length;
+}
+
+/**
+ * Aufgeteilter Bon: ein Einkauf, mehrere Kategorien (z. B. Lebensmittel + Drogerie).
+ * Jeder Teil wird eine eigene Ausgabe mit gemeinsamer splitId, gleichem Datum und gleicher Beschreibung.
+ */
+export async function addSplit(s: { date: Day; text?: string; potId?: string; parts: { amount: Cents; categoryId: string }[] }) {
+  const parts = s.parts.filter((p) => p.amount > 0);
+  if (!parts.length) throw new Error('Keine Teilbeträge');
+  const splitId = parts.length > 1 ? newId() : undefined;
+  const txs: Transaction[] = [];
+  for (const p of parts) txs.push(await expenseTx({ amount: p.amount, date: s.date, text: s.text, categoryId: p.categoryId, potId: s.potId, splitId }));
+  await db.transactions.bulkPut(txs);
+  return txs.map((t) => t.id);
 }
 
 export async function addIncome(i: { amount: Cents; categoryId: string; date: Day; text?: string; month?: Month }) {
@@ -294,7 +311,8 @@ export async function replaceAllData(data: Record<string, unknown[] | undefined>
       const gone = (await db.table(t).toArray()).filter((r: { id: string }) => !keep.has(r.id));
       await db.table(t).bulkPut([
         ...rows.map((r) => ({ deleted: 0, ...r, updatedAt: now, deviceId: dev })),
-        ...gone.map((r: object) => ({ ...r, deleted: 1, updatedAt: now, deviceId: dev }))
+        // nicht enthaltene Datensätze: gelöscht, ohne Weiterleitung aus dem alten Stand (Kategorie „mergedInto“)
+        ...gone.map((r: object) => { const { mergedInto: _drop, ...rest } = r as { mergedInto?: string }; void _drop; return { ...rest, deleted: 1, updatedAt: now, deviceId: dev }; })
       ]);
     }
     if (data.settings) {

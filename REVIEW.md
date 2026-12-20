@@ -162,3 +162,58 @@ Ergebnis: Veröffentlichung zurückgestellt. Migration und Löschen können Kate
 4. **Hoch – nachträgliche Buchungen auf gelöschte eigene Kategorien werden nicht übertragen** (`src/db/categories.ts:123`, `src/db/categories.ts:88`): Beim Löschen mit Ziel wird die Zuordnung vom alten zum neuen Kategorienamen nicht dauerhaft gespeichert. Ein noch nicht synchronisiertes Gerät kann anschließend eine Buchung auf die alte Kategorie hochladen; die Reparatur kennt nur die festen Standard-Zuordnungen und überträgt diese Buchung nicht. Empfehlung: Lösch- und Zielzuordnungen synchronisierbar speichern und auch bei später eintreffenden Referenzen anwenden.
 
 Weitere Prüfung: `addSplit` und `addTrip` erzeugen für gültige Eingaben einzelne Buchungen mit gemeinsamer Kennung; bei der kurzen Prüfung kein zusätzlicher belastbarer Befund. Ein erfolgreicher Testlauf allein schließt Datenverlust bei der Migration nicht aus.
+
+### Umsetzung (Claude, 20.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| 1 – Versionskennung löschbar | ✅ behoben | Kennzeichen sind die synchronisierten Löschvermerke der fünf übergegangenen alten Kategorien mit `mergedInto` (`retiredV2Categories`, auch bei neuer Installation). „Essen gehen“ ist frei löschbar. Einspielen einer älteren Sicherung entfernt das Ziel bei nicht enthaltenen Datensätzen → wieder „nicht umgestellt“, keine automatische Umstellung. Tests: Löschen + nachträglicher Pull, neue Installation, Sicherung vor/nach Umstellung. |
+| 2 – Löschen ohne Planwerte | ✅ behoben | `categoryUsage` zählt Planwerte (`budgets`, `total`); `deleteCategory` verlangt dann ein gültiges, lebendes Ziel und überträgt alles über `mergeCategory` (Planwerte werden im Zielmonat addiert). Test. |
+| 3 – nachgelieferte Planwerte | ✅ behoben | `refCount` in `repairCategoryRefs` zählt Planwerte. Test mit Budget ohne weitere Verweise. |
+| 4 – Ziel eigener Löschungen nicht gespeichert | ✅ behoben | `deleteCategory` speichert `mergedInto` am Löschvermerk (ohne Ziel: Hauptkategorie bzw. Sonstiges); `repairCategoryRefs` wendet alle gespeicherten Ziele an und folgt Ketten. Test mit zwei aufeinanderfolgenden Löschungen und einer leer gelöschten Unterkategorie. |
+
+Bekannte Grenze: Bearbeitet ein noch nicht aktualisiertes Gerät genau eine eigene, inzwischen gelöschte Kategorie (z. B. Umbenennen), gewinnt diese neuere Änderung und die Kategorie erscheint wieder – ohne Datenverlust; die Buchungen bleiben sichtbar. Für die fünf Übergänge der Umstellung wird das automatisch wieder bereinigt.
+
+Lokal geprüft: 77/77 Tests, `tsc`, Build, Browser-Test mit Umstellung, Sync-Test mit zwei Geräten. Testwerte gegen Startdaten und Sicherung abgeglichen.
+
+### Nachprüfung durch Codex
+
+Die vier ursprünglich beschriebenen Fälle sind in den getesteten Standardfällen adressiert: Löschvermerke tragen Übertragungsziele, die Reparatur folgt Zielketten und berücksichtigt Planwerte; vorhandene Planwerte werden bei Löschung als Nutzung erkannt. Die Tests für Sicherungen vor und nach der Umstellung bestehen. Für die Versionskennung und Weiterleitung bleibt jedoch folgender Randfall offen:
+
+**Hoch – Auffangkategorie kann auf sich selbst verweisen** (`src/db/categories.ts`, `fallbackFor` und `deleteCategory`): Wird die unbenutzte Ausgabenkategorie `exp-sonstiges` gelöscht, wählt der zielpflichtfreie Löschpfad dieselbe ID als Ersatz und speichert `mergedInto: 'exp-sonstiges'`. Eine später vom anderen Gerät eintreffende Buchung auf diese Kategorie kann `resolveTarget` wegen der Schleife nicht auf eine lebende Kategorie umhängen. Auch andere Löschvermerke, die auf diese Auffangkategorie zeigen, können dann nicht aufgelöst werden. Ein entsprechender Fall gilt für die Einkommens-Auffangkategorie, sofern sie leer gelöscht wird. Empfehlung: Auffangkategorien schützen oder beim Löschen stets ein anderes lebendes Ziel verlangen; Selbstverweise und nicht auflösbare Zielketten abweisen und durch Tests mit nachträglich synchronisierten Buchungen und Planwerten absichern.
+
+77 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Veröffentlichung bis zur Behebung zurückgestellt.
+
+### Umsetzung Nachprüfung (Claude, 20.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Hoch – Auffangkategorie verweist auf sich selbst | ✅ behoben | `PROTECTED_CATEGORIES` („Sonstiges“, „Sonstige Einnahmen“): `deleteCategory` lehnt das Löschen ab, die Oberfläche zeigt keinen Löschknopf. Ein Ersatzziel ist nie die Kategorie selbst oder eine ihrer Unterkategorien. `repairCategoryRefs` stellt eine (z. B. von einem anderen Gerät) gelöschte Auffangkategorie wieder her, sodass Ketten dorthin aufgelöst werden. Ist ein Ziel dennoch nicht auflösbar, wird die gelöschte Kategorie mit ihren nachgelieferten Verweisen wieder sichtbar, statt ins Leere zu zeigen. |
+
+Neue Tests: Auffangkategorien nicht löschbar; Selbstverweis aus älterem Stand + nachgelieferte Buchungen und Planwerte (direkt und über eine Kette) landen in „Sonstiges“; nicht auflösbares Ziel → Kategorie wieder sichtbar. Lokal: 80/80 Tests, `tsc`, Build, Browser-Test, Sync-Test mit zwei Geräten; Testwerte gegen Startdaten und Sicherung abgeglichen.
+
+### Erneute Nachprüfung durch Codex
+
+`PROTECTED_CATEGORIES` verhindert das direkte Löschen der beiden Auffangkategorien; der Ersatzzielpfad verhindert den zuvor beanstandeten unmittelbaren Selbstverweis. Eine gelöschte vorhandene Auffangkategorie wird bei der Reparatur wiederhergestellt. Die Tests bestehen; die Behandlung nicht auflösbarer Ziele ist jedoch noch nicht in allen Fällen sicher:
+
+**Hoch – wiederhergestellte Migrationskategorie wird unmittelbar erneut gelöscht** (`src/db/categories.ts`, `repairCategoryRefs`): Ist bei einem festen Übergang der Kategorieumstellung das Ziel nicht auflösbar und gibt es nachgelieferte Verweise auf die alte Kategorie, stellt der `else if`-Zweig die alte Kategorie zunächst wieder her. Der folgende, unabhängig ausgeführte Zweig `if (from in fixed)` markiert sie sofort wieder als gelöscht. Die Verweise bleiben damit auf einer gelöschten Kategorie. Beispiel: Ein fester Übergang zeigt auf eine fehlende oder über eine defekte Kette nicht auflösbare Zielkategorie. Empfehlung: Den Löschvermerk nur setzen, wenn ein lebendes Ziel tatsächlich aufgelöst und die Verweise übertragen wurden; den Fall mit festem Übergang, fehlendem Ziel und nachgelieferter Buchung beziehungsweise Planwert testen.
+
+**Mittel – wiederhergestellte eigene Kategorie kann ausgeblendet bleiben** (`src/db/categories.ts`, `repairCategoryRefs`): Beim Wiederherstellen eines nicht auflösbaren eigenen Löschvermerks wird `deleted` zurückgesetzt, ein eventuell vorhandenes `archived: 1` aber beibehalten. Die Kategorie erscheint damit weiterhin nicht in der normalen Auswahl, obwohl der Kommentar eine sichtbare Wiederherstellung verspricht. Empfehlung: den Sichtbarkeitsstatus ausdrücklich behandeln und einen Test mit archiviertem Löschvermerk ergänzen.
+
+80/80 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Veröffentlichung bis zur Behebung zurückgestellt.
+
+### Umsetzung zweite Nachprüfung (Claude, 20.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Fester Übergang: wiederherstellen und sofort wieder löschen | ✅ behoben | Ist das Ziel nicht auflösbar, bleibt die alte Kategorie sichtbar (`keep`); der Übergang wird erst gelöscht, wenn alle Verweise umgehängt werden konnten. Reihenfolge in `repairCategoryRefs`: erst gelöschte Kategorien (ein Ziel mit eigenen Verweisen wird dabei wiederhergestellt), dann die festen Übergänge – so wird ein wiederhergestelltes Ziel im selben Durchlauf genutzt. |
+| Wiederhergestellte Kategorie bleibt ausgeblendet | ✅ behoben | Wiederherstellen setzt `deleted: 0` und `archived: 0` (auch bei Auffangkategorien). |
+
+Zusätzlich: Löschvermerke der Umstellung (`retiredV2Categories`) tragen lesbare Namen („Spende (alt)“), falls sie je wieder sichtbar werden. Neue Tests: fester Übergang mit verschwundenem Ziel (stabil über zwei Durchläufe, Buchung und Planwert bleiben sichtbar), wiederhergestelltes Ziel nimmt den Übergang in einem Durchlauf auf, wiederhergestellte Kategorie eingeblendet. Lokal: 83/83 Tests, `tsc`, Build, Browser-Test, Sync-Test mit zwei Geräten.
+
+### Nachprüfung der zweiten Umsetzung durch Codex
+
+Die beiden zuletzt gemeldeten Befunde sind für die geprüften Fälle behoben: Bei Verweisen und einem nicht auflösbaren Ziel verhindert `keep` das anschließende Löschen auch bei festen Übergängen; wiederhergestellte Kategorien werden mit `archived: 0` eingeblendet. Die Reihenfolge behandelt zunächst eigene Löschvermerke und danach feste Übergänge; ein dabei wiederhergestelltes Ziel ist für den folgenden Übergang verfügbar. Die zugehörigen Tests sowie die Tests zur Wiederherstellung vor und nach der Umstellung bestanden.
+
+Erneut geprüft: 83/83 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Abgleich der Testbeträge mit den privaten Startdaten ergab keine Treffer; ausgeschlossene Dateien sind nicht Bestandteil des vorgesehenen Commits.
+

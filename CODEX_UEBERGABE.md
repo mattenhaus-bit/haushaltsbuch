@@ -26,7 +26,7 @@ Es gibt **keinen Server** und **keine Geheimnisse/Schlüssel** im Code. Die Fina
 - Kein `--force`-Push, keine Löschungen außerhalb des Repos.
 
 ## Teil 1: Hochladen & online stellen
-1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **60 Tests** in `src/` (Stand 05.12.2026, Version 0.8). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
+1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **83 Tests** in `src/` (Stand 20.12.2026, Version 0.9). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
 2. Git ist bereits initialisiert (Branch `main`). Datenschutz-Prüfung wie oben, dann erster Commit.
 3. Neues GitHub-Repository **`haushaltsbuch`** im Konto des Nutzers anlegen.
    - Hinweis: GitHub Pages ist im kostenlosen Konto nur für **öffentliche** Repositories verfügbar. Das ist hier unkritisch, weil keine Daten und keine Geheimnisse im Code sind. Falls der Nutzer ein Pro-Konto hat, geht auch privat. Im Zweifel den Nutzer fragen.
@@ -99,3 +99,24 @@ Gefundene Probleme **nicht selbst beheben**, sondern im Bericht beschreiben und 
 - Jahresvergleich: Monate mit nur Spar-/Rücküberweisungen oder Topf-Ausgaben zählen als Monate mit Daten (`hasData`); „Ø Ausgaben pro Monat“ zählt weiter wie die Kachel (`spendMonth`).
 - `npm audit`: 0 Befunde (minimatch-Override auf ^11.0.10, terser aktualisiert, Lockfile neu aufgelöst).
 - Kleineres Startpaket: Jahresansicht und Excel-Import werden bei Bedarf geladen (React.lazy); beide Teile sind im Service Worker vorgeladen (offline verfügbar).
+
+## Version 0.9 – Kategorien & Erfassung für Einsteiger (Stand 20.12.2026)
+
+- Neue allgemeine Standard-Kategorien (`EXPENSE_TREE` in `src/db/seed.ts`): 13 Hauptkategorien mit kurzer Erklärung „Was gehört hier rein?“ (`hint`), dazu optional Kinder, Haustiere, Bildung (ausgeblendet). Bewusst allgemein gehalten, nicht auf einen Haushalt zugeschnitten.
+- Bestehende Datenbanken: Umstellung nur auf Knopfdruck mit Vorschau (`src/db/categories.ts`: `planCategoryUpgrade`, `applyCategoryUpgrade`). IDs bleiben erhalten (umbenannt/verschoben); nur 5 alte Kategorien werden zusammengelegt (`CATEGORY_MERGE_V2`). Vorher automatische Sicherung `backup:vorKategorien`, in „Mehr“ wiederherstellbar.
+- Sync: Ein noch nicht umgestelltes Gerät kann alte Kategorie-IDs nachliefern → `repairCategoryRefs()` nach jedem Pull (`src/sync/controller.ts`) und beim Start (`src/App.tsx`); greift nur, wenn die Umstellung schon erfolgt ist.
+- Kategorien verwalten (`CategorySheet` in `src/screens/More.tsx`): Erklärung, eigene Stichwörter, Ausblenden/Einblenden, Löschen (unbenutzt direkt; benutzt nur mit Übertragen auf Zielkategorie, `deleteCategory`).
+- Erfassung (`src/components/EntrySheet.tsx`): Reihenfolge Betrag → „Was / wo?“ → Kategorie wird automatisch erkannt (`categoryForText` in `src/lib/suggest.ts`: bisherige Buchungen → Artikel-Stichwort → Laden-Regel). Kategorieauswahl zweistufig (Hauptkategorie mit Erklärung → Unterkategorie), Suche über allgemeine Stichwörter.
+- „Bon aufteilen“: ein Bon auf mehrere Kategorien; je Teil eine Buchung mit gemeinsamer `splitId` (`addSplit` in `src/db/actions.ts`), Rest bleibt in der Hauptkategorie. Auch je Laden im Einkauf.
+- Suche: keine Geschwister-Flut mehr (Treffer nur über den Namen der Hauptkategorie zählen schwächer).
+- Neue Tests: `src/db/categories.test.ts`, „Bon aufteilen“ in `src/lib/logic.test.ts`, neue Fälle in `src/lib/suggest.test.ts`. Testwerte erfunden und gegen privat/startdaten.json und die lokale Sicherung abgeglichen (Euro, Cent, ganze Euro).
+- Lokal geprüft: 83 Tests, `tsc`, Build, Browser-Test (Umstellung mit Vorschau, Erfassung, Bon aufteilen) und Sync-Test mit zwei Geräten.
+
+### Nach dem Codex-Review zu 0.9
+- Gelöschte Kategorien tragen dauerhaft `mergedInto` (Ziel der Übertragung; ohne Ziel: Hauptkategorie bzw. „Sonstiges“). Der Löschvermerk wird mit synchronisiert; `repairCategoryRefs` hängt danach alle später eintreffenden Verweise um – Buchungen, Fixkosten, Läden, Planwerte, Unterkategorien – und folgt Ketten mehrerer Löschungen.
+- Kennzeichen der Umstellung sind die Löschvermerke der fünf übergegangenen alten Kategorien (`retiredV2Categories`), nicht mehr die löschbare Kategorie „Essen gehen“. Neue Installationen bekommen die Vermerke mit. Beim Einspielen einer Sicherung verlieren nicht enthaltene Datensätze ihr Ziel (`replaceAllData`), sodass eine Sicherung von vor der Umstellung wieder als „nicht umgestellt“ gilt.
+- `categoryUsage`/`deleteCategory` zählen Planwerte mit; Löschen verlangt dann ein Ziel. Die Oberfläche nennt Buchungen, Fixkosten und Planwerte.
+- Neue Tests in `src/db/categories.test.ts` für alle vier Befunde sowie Sicherung vor/nach der Umstellung zurückspielen.
+- Nachprüfung (Auffangkategorie): „Sonstiges“ und „Sonstige Einnahmen“ (`PROTECTED_CATEGORIES`) sind nicht löschbar (Funktion und Oberfläche). Ein Löschziel ist nie die Kategorie selbst oder eine ihrer Unterkategorien. `repairCategoryRefs` stellt eine gelöschte Auffangkategorie wieder her; ist ein Ziel nicht auflösbar, wird die gelöschte Kategorie mit ihren nachgelieferten Verweisen wieder sichtbar statt ins Leere zu zeigen. Tests (80).
+- Zweite Nachprüfung: Ist ein Ziel nicht auflösbar, bleibt auch eine alte Kategorie aus der Umstellung sichtbar (kein Wechsel zwischen Wiederherstellen und Löschen). Wiederhergestellte Kategorien werden auch eingeblendet (`archived: 0`). `repairCategoryRefs` bearbeitet zuerst gelöschte Kategorien, dann die festen Übergänge – ein wiederhergestelltes Ziel nimmt den Übergang im selben Durchlauf auf. Löschvermerke der Umstellung tragen lesbare Namen („Spende (alt)“). Tests (83).
+

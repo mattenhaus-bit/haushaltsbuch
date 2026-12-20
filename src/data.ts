@@ -84,7 +84,7 @@ export function topCategories(d: AppData, group: 'expense' | 'income', n = 6): s
     if (t.kind !== group || !t.categoryId || t.date < since) continue;
     counts.set(t.categoryId, (counts.get(t.categoryId) ?? 0) + 1);
   }
-  const used = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).filter((k) => !d.catById.get(k)?.archived);
+  const used = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).filter((k) => d.catById.has(k) && !d.catById.get(k)!.archived);
   const rest = d.categories.filter((c) => c.group === group && !c.archived && !c.parentId && !used.includes(c.id)).map((c) => c.id);
   return [...used, ...rest].slice(0, n);
 }

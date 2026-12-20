@@ -49,6 +49,11 @@ const pad = (n: number) => String(n).padStart(2, '0');
 const cents = (v: number) => Math.round(v * 100);
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
 const SUB = (main: string, sub: string) => `exp-${main}-${slug(sub)}`;
+/** Gibt es eine Unterkategorie nicht (mehr), wird ihre Hauptkategorie genommen, sonst „Sonstiges“ */
+function fallbackMain(id: string, cats: { has(id: string): boolean }): string {
+  const main = id.split('-').slice(0, 2).join('-');
+  return cats.has(main) ? main : 'exp-sonstiges';
+}
 
 /** Zahl aus einer Zelle (auch Texte wie „9,5“, „=19.99“, „Plus 190“) */
 export function numOf(v: CellValue): number | null {
@@ -65,11 +70,11 @@ const text = (v: CellValue) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').t
 const EXCEL_EXPENSE: Record<string, string> = {
   lebensmittel: 'exp-lebensmittel', tanken: SUB('mobilitaet', 'Tanken'), auto: SUB('mobilitaet', 'Auto'),
   'gesundheitspflege/sport': 'exp-gesundheit', gesundheitspflege: 'exp-gesundheit', kleidung: 'exp-kleidung',
-  unterhaltung: SUB('freizeit', 'Unterhaltung'), 'geschenke und feiern': SUB('geschenke', 'Geschenke & Feiern'),
-  hauswartung: SUB('haus', 'Hauswartung'), 'essen gehen/mitnehmen': SUB('freizeit', 'Essen gehen'),
-  'arbeit/kaffee': SUB('freizeit', 'Essen gehen'), elektronik: 'exp-elektronik', pflanzen: SUB('haus', 'Pflanzen'),
+  unterhaltung: SUB('freizeit', 'Unterhaltung'), 'geschenke und feiern': 'exp-geschenke',
+  hauswartung: SUB('haus', 'Hauswartung'), 'essen gehen/mitnehmen': 'exp-essen',
+  'arbeit/kaffee': 'exp-essen', elektronik: 'exp-elektronik', pflanzen: SUB('haus', 'Garten'),
   garten: SUB('haus', 'Garten'), sonstige: 'exp-sonstiges', aktivitäten: SUB('freizeit', 'Aktivitäten'),
-  haushalt: SUB('haus', 'Haushalt'), 'ausgehen/freunde': SUB('freizeit', 'Ausgehen / Freunde'), spende: SUB('geschenke', 'Spende'),
+  haushalt: SUB('haus', 'Haushalt'), 'ausgehen/freunde': 'exp-essen', spende: 'exp-spenden',
   holz: 'exp-haus', investitionen: 'exp-projekte', 'projekt investition': 'exp-projekte', 'projekt-investitionen': 'exp-projekte',
   urlaub: 'exp-urlaub'
 };
@@ -109,14 +114,15 @@ const FALLBACK_RULES: [RegExp, string][] = [
   [/(bäcker|baecker)/, SUB('lebensmittel', 'Bäcker')],
   [/\b(tanken|tankstelle|aral|esso|shell|jet|sprit)\b/, SUB('mobilitaet', 'Tanken')],
   [/(parken|parkhaus)/, SUB('mobilitaet', 'Parken')],
-  [/spende/, SUB('geschenke', 'Spende')],
-  [/(geschenk|geburtstag|smyths)/, SUB('geschenke', 'Geschenke & Feiern')],
+  [/spende/, 'exp-spenden'],
+  [/(geschenk|geburtstag|smyths)/, 'exp-geschenke'],
   [/(baumarkt|hagebau|obi|bauhaus|farbe|schraube|schornstein|schloss|schließ)/, SUB('haus', 'Hauswartung')],
   [/(garten|rasenmäher|erde|mulch)/, SUB('haus', 'Garten')],
-  [/(pflanz|blumen)/, SUB('haus', 'Pflanzen')],
-  [/(ikea|rossmann|rossman|müller|dm\b)/, SUB('haus', 'Haushalt')],
+  [/(pflanz|blumen)/, SUB('haus', 'Garten')],
+  [/ikea/, SUB('haus', 'Einrichtung')],
+  [/(rossmann|rossman|müller|dm\b)/, 'exp-drogerie'],
   [/(t[hre]{2,4}me|freibad|kletter|circus|zirkus|kino)/, SUB('freizeit', 'Aktivitäten')],
-  [/(essen|asia|mcdonald|döner|pizza|kaffee|kaffe|café)/, SUB('freizeit', 'Essen gehen')],
+  [/(essen|asia|mcdonald|döner|pizza|kaffee|kaffe|café)/, 'exp-essen'],
   [/(apotheke|apotek|kreatin|massage)/, 'exp-gesundheit'],
   [/(handy|monitor|elektronik)/, 'exp-elektronik'],
   [/(jacke|hose|takko|schuhe|kleid)/, 'exp-kleidung'],
@@ -171,7 +177,7 @@ export function analyzeWorkbook(wb: Workbook, year: number, mode: ImportMode, ct
       id = ensureCategory(`exp-${slug(excelName)}`, () => ({ id: `exp-${slug(excelName)}`, name: excelName, icon: '📦', color: '#8a93a3', group: 'expense', order: 50 }));
       warnings.push(`Neue Ausgabenkategorie „${excelName}“ angelegt (in der App nicht vorhanden).`);
     }
-    if (!cats.has(id)) id = 'exp-sonstiges';
+    if (!cats.has(id)) id = fallbackMain(id, cats);
     return id;
   };
   const mainOf = (id: string) => cats.get(id)?.parentId ?? id;
@@ -343,7 +349,8 @@ export function analyzeWorkbook(wb: Workbook, year: number, mode: ImportMode, ct
         const t = label.toLowerCase();
         let cat = rules.find((m) => t.includes(m.pattern))?.categoryId ?? FALLBACK_RULES.find(([re]) => re.test(t))?.[1];
         if (cat) autoCategorized++;
-        if (!cat || !cats.has(cat)) cat = 'exp-sonstiges';
+        if (cat && !cats.has(cat)) cat = fallbackMain(cat, cats);
+        if (!cat) cat = 'exp-sonstiges';
         let value = cents(amt);
         const rawAmt = text(sh.get(r, 4));
         if (/plus/i.test(rawAmt)) { value = -value; warnings.push(`Einkaufsliste Zeile ${r}: „${rawAmt}“ als Gutschrift/Erlös (−${amt.toFixed(2)} €) übernommen.`); }

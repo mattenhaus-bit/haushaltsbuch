@@ -101,8 +101,8 @@ export function Toast({ text, action, onAction, onDone }: { text: string; action
 }
 
 /** Löschen o. Ä. mit zweitem Tipp bestätigen (statt Browser-Dialog) */
-export function ConfirmButton({ label, confirmLabel, onConfirm, className = 'btn danger block', style }: {
-  label: string; confirmLabel: string; onConfirm: () => void; className?: string; style?: React.CSSProperties;
+export function ConfirmButton({ label, confirmLabel, onConfirm, className = 'btn danger block', style, disabled }: {
+  label: string; confirmLabel: string; onConfirm: () => void; className?: string; style?: React.CSSProperties; disabled?: boolean;
 }) {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
@@ -111,7 +111,7 @@ export function ConfirmButton({ label, confirmLabel, onConfirm, className = 'btn
     return () => clearTimeout(t);
   }, [armed]);
   return (
-    <button className={className} style={style} onClick={() => (armed ? onConfirm() : setArmed(true))}>
+    <button className={className} style={style} disabled={disabled} onClick={() => (armed ? onConfirm() : setArmed(true))}>
       {armed ? confirmLabel : label}
     </button>
   );

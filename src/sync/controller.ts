@@ -5,6 +5,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import { db } from '../db/schema';
+import { repairCategoryRefs } from '../db/categories';
 import { AuthError, GoogleDrive } from './drive';
 import { SyncEngine, type SyncReport } from './engine';
 import { currentToken, preloadGoogle, requireToken } from './auth';
@@ -39,6 +40,8 @@ export async function syncNow(): Promise<SyncReport | null> {
   setState({ ...state, phase: 'syncing' });
   try {
     const report = await engine.syncOnce();
+    // Kategorien-Umstellung eines anderen Geräts: alte Verweise in eingetroffenen Buchungen auflösen
+    if (report.pulled) await repairCategoryRefs().catch(() => 0);
     setState({ phase: 'idle', lastReport: report });
     return report;
   } catch (e) {
