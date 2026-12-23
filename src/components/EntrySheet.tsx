@@ -9,6 +9,7 @@ import { CategoryPicker, Field, Sheet } from './ui';
 import { SuggestList } from './pickers';
 import { buildHistory, catPath, categoryForEntry, rankShops, suggestTexts, type HistoryItem } from '../lib/suggest';
 import { noteSaveTime } from '../lib/saveTime';
+import { splitBookings, splitResult, type SplitPart } from '../lib/split';
 
 export type EntryMode = 'expense' | 'income' | 'transfer';
 
@@ -116,19 +117,15 @@ function AmountField({ value, onChange, autoFocus, next, label }: { value: strin
   );
 }
 
-/** Ein weiterer Posten auf demselben Bon */
-export interface SplitPart { amount: string; text?: string; categoryId?: string; touched?: boolean }
-
 /**
  * Gemischter Bon: weitere Posten mit eigenem Betrag; der Rest bleibt bei der Hauptkategorie.
  * Beispiel: Wocheneinkauf 54 €, davon 8 € Klopapier → 46 € Lebensmittel + 8 € Haushaltsbedarf.
  */
-function SplitEditor({ d, total, mainCat, parts, onChange, history }: {
-  d: AppData; total: number | null; mainCat?: string; parts: SplitPart[]; onChange: (p: SplitPart[]) => void; history: HistoryItem[];
+function SplitEditor({ d, total, mainCat, mainText, parts, onChange, history }: {
+  d: AppData; total: number | null; mainCat?: string; mainText: string; parts: SplitPart[]; onChange: (p: SplitPart[]) => void; history: HistoryItem[];
 }) {
   const [pickFor, setPickFor] = useState<number | null>(null);
-  const used = parts.reduce((s, p) => s + (parseEuro(p.amount) ?? 0), 0);
-  const rest = (total ?? 0) - used;
+  const { rest, problem, parts: ready } = splitResult(total, parts);
   const set = (i: number, patch: Partial<SplitPart>) => onChange(parts.map((p, k) => (k === i ? { ...p, ...patch } : p)));
   const icon = (id: string) => d.catById.get(id)?.icon ?? d.catById.get(d.catById.get(id)?.parentId ?? '')?.icon ?? '';
   return (
@@ -143,7 +140,7 @@ function SplitEditor({ d, total, mainCat, parts, onChange, history }: {
             <button type="button" className="xbtn" aria-label={`Posten ${i + 1} entfernen`} onClick={() => { onChange(parts.filter((_, k) => k !== i)); setPickFor(null); }}>✕</button>
           </div>
           <button type="button" className={`catchip ${p.categoryId ? '' : 'empty'}`} onClick={() => setPickFor(pickFor === i ? null : i)}>
-            {p.categoryId ? <>{icon(p.categoryId)} {d.catById.get(p.categoryId)?.name} <span className="small muted">· ändern</span></> : 'Kategorie wählen'}
+            {p.categoryId ? <>{icon(p.categoryId)} {d.catById.get(p.categoryId)?.name} <span className="small muted">· ändern</span></> : <>Kategorie wählen <span className="small muted">· sonst „Sonstiges“</span></>}
           </button>
           {pickFor === i && (
             <CategoryPicker d={d} group="expense" value={p.categoryId} history={history} showSelected={false}
@@ -152,22 +149,13 @@ function SplitEditor({ d, total, mainCat, parts, onChange, history }: {
         </div>
       ))}
       <button type="button" className="btn sm" onClick={() => onChange([...parts, { amount: '' }])}>+ Weiterer Posten</button>
-      <div className={`splitrest ${rest < 0 ? 'neg' : ''}`} aria-live="polite">
-        {total === null ? 'Trag oben den Gesamtbetrag vom Bon ein.'
-          : rest < 0 ? `Die Posten sind ${euro(-rest)} mehr als der Gesamtbetrag.`
-            : <>Rest <b className="num">{euro(rest)}</b> → {mainCat ? catPath(d.catById.get(mainCat), d.catById) : 'Sonstiges'}</>}
+      <div className={`splitrest ${problem ? 'neg' : ''}`} aria-live="polite">
+        {problem ?? (rest === 0 && ready.length > 0
+          ? <>Alles verteilt, kein Rest.{mainText.trim() && <> „{mainText.trim()}“ steht dann bei {ready.length === 1 ? 'diesem Posten' : 'den Posten'} dabei.</>}</>
+          : <>Rest <b className="num">{euro(rest)}</b> → {mainCat ? catPath(d.catById.get(mainCat), d.catById) : 'Sonstiges'}</>)}
       </div>
     </div>
   );
-}
-
-/** Gültige Teile (Betrag > 0 und Kategorie) und Rest; null, wenn die Aufteilung so nicht geht */
-function splitResult(total: number | null, parts: SplitPart[]) {
-  type Part = { amount: number; categoryId: string; text?: string };
-  if (!parts.length) return { ok: true, parts: [] as Part[], rest: total ?? 0 };
-  const list = parts.map((p) => ({ amount: parseEuro(p.amount) ?? 0, categoryId: p.categoryId, text: p.text }));
-  const ok = total !== null && list.every((p) => p.amount > 0 && !!p.categoryId) && list.reduce((s, p) => s + p.amount, 0) <= total;
-  return { ok, parts: list as Part[], rest: (total ?? 0) - list.reduce((s, p) => s + p.amount, 0) };
 }
 
 const ENDED = 'Beispiel nicht gespeichert – die Einführung wurde beendet.';
@@ -238,10 +226,10 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
       onDone(notes.length ? `Gespeichert · ${notes.join(' · ')}` : 'Gespeichert');
       return;
     }
-    if (!split.ok) return;
+    if (split.problem) return;
     try {
-      if (parts.length) {
-        await A.addSplit({ example, date, merchant: shop, potId: potId || undefined, parts: [...(split.rest > 0 ? [{ amount: split.rest, categoryId: cat ?? 'exp-sonstiges', text }] : []), ...split.parts] });
+      if (split.parts.length) {
+        await A.addSplit({ example, date, merchant: shop, potId: potId || undefined, parts: splitBookings(split, { text, categoryId: cat }) });
         msg += ` · auf ${split.parts.length + (split.rest > 0 ? 1 : 0)} Posten verteilt`;
       } else {
         await A.addExpense({ example, amount: cents, categoryId: cat ?? 'exp-sonstiges', text, merchant: shop, date, potId: potId || undefined });
@@ -255,7 +243,7 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
     setDone((p) => ({ count: p.count + 1, sum: p.sum + cents, last: `${euro(cents)}${shop.trim() ? ` bei ${shop.trim()}` : ''}` }));
     setAmount(''); setText(''); setShop(''); setCat(undefined); setCatTouched(false); setPicking(false); setParts([]);
   };
-  const canSave = cents !== null && cents !== 0 && (parts.length === 0 || split.ok);
+  const canSave = cents !== null && cents !== 0 && !split.problem;
   const catLine = cat ? catPath(d.catById.get(cat), d.catById) : undefined;
   const catIcon = cat ? (d.catById.get(cat)?.icon ?? d.catById.get(d.catById.get(cat)?.parentId ?? '')?.icon ?? '') : '';
   return (
@@ -310,8 +298,8 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
           )}
         </div>
       )}
-      {!edit && !isBill && <div data-tour="split">{parts.length > 0
-        ? <SplitEditor d={d} total={cents} mainCat={cat} parts={parts} onChange={setParts} history={items} />
+      {!edit && !isBill && <div data-tour="split" data-problem={split.problem ? '1' : undefined}>{parts.length > 0
+        ? <SplitEditor d={d} total={cents} mainCat={cat} mainText={text} parts={parts} onChange={setParts} history={items} />
         : <button type="button" className="linkbtn" onClick={() => setParts([{ amount: '' }])}>+ Betrag aufteilen (optional)</button>}</div>}
       <div className="flex">
         <div className="grow"><Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field></div>
@@ -347,6 +335,7 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
       )}
       {potId && <div className="note">Wird aus dem Topf bezahlt und belastet den Monat nicht. Geld dafür vom Tagesgeld holen.</div>}
       <SaveError text={error} />
+      {split.problem && <p className="small neg" style={{ textAlign: 'center' }}>{split.problem}</p>}
       <button className="btn primary block" data-tour="save" disabled={saving || !canSave}>{saving ? 'Speichert …' : 'Speichern'}</button>
       {!edit && <button type="button" className="btn block" style={{ marginTop: 8 }} disabled={saving || !canSave} onClick={() => once(() => save(true))}>Speichern und nächster Laden</button>}
     </form>

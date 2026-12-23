@@ -29,6 +29,8 @@ interface Step {
   /** Eingabefeld: „Weiter“ geht erst, wenn das erfüllt ist – der Nutzer tippt in Ruhe zu Ende */
   need?: () => boolean;
   needText?: string;
+  /** Eingabeschritt: Feld fokussieren, Platz für die Tastatur lassen */
+  typing?: boolean;
   /** Voraussetzung; ist sie nicht (mehr) erfüllt, geht es zum Schritt `back` */
   when?: (c: Ctx) => boolean;
   back?: string;
@@ -38,6 +40,7 @@ const q = (sel: string) => document.querySelector<HTMLElement>(sel);
 const val = (sel: string) => (q(sel) as HTMLInputElement | null)?.value ?? '';
 const form = (k: Kind) => !!q(`[role=dialog] form[data-form=${k}]`);
 const hasAmount = () => (parseEuro(val('[data-tour=amount] input')) ?? 0) > 0;
+const splitOk = () => !q('[data-tour=split][data-problem]');
 const deleting = () => !!q('[role=dialog] [data-tour=delete]');
 
 const P1 = 'Teil 1 von 3 · Einnahme', P2 = 'Teil 2 von 3 · Ausgabe', P3 = 'Teil 3 von 3 · Löschen';
@@ -49,16 +52,16 @@ const STEPS: Step[] = [
 
   { id: 'in-add', part: P1, target: 'add', title: 'Alles beginnt mit ＋', text: 'Hier trägst du alles ein. Tippe auf ＋.', until: () => form('expense') || form('income') },
   { id: 'in-tab', part: P1, target: 'tab-income', title: 'Zuerst das Geld, das reinkommt', text: 'Tippe auf „Einnahme“.', until: () => form('income'), when: () => form('expense') || form('income'), back: 'in-add' },
-  { id: 'in-amount', ...inIncome, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 1234.', need: hasAmount, needText: 'Erst einen Betrag eintippen' },
+  { id: 'in-amount', ...inIncome, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 1234.', typing: true, need: hasAmount, needText: 'Erst einen Betrag eintippen' },
   { id: 'in-save', ...inIncome, target: 'save', title: 'Speichern', text: 'Als Art ist „Arbeitseinkommen“ schon gewählt. Tippe auf „Speichern“.', until: (c) => c.has('income') },
 
   { id: 'ex-add', part: P2, target: 'add', title: 'Jetzt eine Ausgabe', text: 'Tippe wieder auf ＋.', until: () => form('expense') },
-  { id: 'ex-amount', ...inExpense, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 3,80.', need: hasAmount, needText: 'Erst einen Betrag eintippen' },
-  { id: 'ex-what', ...inExpense, target: 'what', title: 'Wofür?', text: 'Schreib, was du gekauft hast, zum Beispiel „Brötchen“.', need: () => val('#exp-text').trim().length > 0, needText: 'Erst etwas eintippen' },
+  { id: 'ex-amount', ...inExpense, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 3,80.', typing: true, need: hasAmount, needText: 'Erst einen Betrag eintippen' },
+  { id: 'ex-what', ...inExpense, target: 'what', title: 'Wofür?', text: 'Schreib, was du gekauft hast, zum Beispiel „Brötchen“.', typing: true, need: () => val('#exp-text').trim().length > 0, needText: 'Erst etwas eintippen' },
   { id: 'ex-where', ...inExpense, target: 'where', title: 'Wo? Nur wenn du magst', text: 'Tippe einen Laden an oder schreib ihn dazu. Du kannst das Feld auch leer lassen.' },
   { id: 'ex-cat', ...inExpense, target: 'category', title: 'Kategorie', text: 'Die erkennt die App meist selbst. Passt sie nicht, kannst du sie hier ändern.' },
-  { id: 'ex-split', ...inExpense, target: 'split', title: 'Aufteilen? Kein Muss', text: 'Ein Einkauf darf einfach komplett unter einer Kategorie stehen. Nur wer es genauer wissen will, trennt hier zum Beispiel Lebensmittel und Klopapier.' },
-  { id: 'ex-save', ...inExpense, target: 'save', title: 'Speichern', text: 'Tippe auf „Speichern“.', until: (c) => c.has('expense') },
+  { id: 'ex-split', ...inExpense, target: 'split', title: 'Aufteilen? Kein Muss', text: 'Ein Einkauf darf einfach komplett unter einer Kategorie stehen. Nur wer es genauer wissen will, trennt hier zum Beispiel Lebensmittel und Klopapier.', need: splitOk, needText: 'Betrag ergänzen oder ✕ tippen' },
+  { id: 'ex-save', ...inExpense, target: 'save', title: 'Speichern', text: 'Tippe auf „Speichern“.', until: (c) => c.has('expense'), when: () => form('expense') && splitOk(), back: 'ex-split' },
 
   { id: 'list', part: P3, target: 'nav-tx', title: 'Alles wiederfinden', text: 'Unter „Buchungen“ steht alles, was du eingetragen hast. Tippe darauf.', until: () => !!q('[data-screen=tx]') },
   { id: 'del-ex', part: P3, target: 'ex-expense', title: 'Deine Ausgabe', text: 'Tippe sie an. So kannst du jeden Eintrag ändern oder löschen.', until: (c) => deleting() || !c.has('expense'), when: () => !!q('[data-screen=tx]'), back: 'list' },
@@ -141,6 +144,7 @@ export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     let placed: HTMLElement | null = null;
+    let height = 0;
     missing.current = 0;
     document.documentElement.dataset.touring = step.target ? 'on' : 'center';
     const tick = () => {
@@ -170,9 +174,15 @@ export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
         // neues Ziel: gleich fokussieren – noch innerhalb des Antippens, sonst öffnet das iPhone die Tastatur nicht –
         // und danach mit seinem Hinweis in die Mitte holen
         placed = el;
-        if (step.need) el.querySelector('input')?.focus({ preventScroll: true });
+        height = el.offsetHeight;
+        if (step.typing) el.querySelector('input')?.focus({ preventScroll: true });
         else if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
-        requestAnimationFrame(() => centre(el, host, !!step.need));
+        requestAnimationFrame(() => centre(el, host, !!step.typing));
+      }
+      if (el && !nav && Math.abs(el.offsetHeight - height) > 24) {
+        // Bereich auf- oder zugeklappt (z. B. Posten hinzugefügt): „Weiter“ soll sichtbar bleiben, wenn beides passt
+        height = el.offsetHeight;
+        if (height + host.offsetHeight < window.innerHeight * 0.85) centre(el, host, false);
       }
       timer = setTimeout(tick, 120);
     };

@@ -26,7 +26,7 @@ Es gibt **keinen Server** und **keine Geheimnisse/Schlüssel** im Code. Die Fina
 - Kein `--force`-Push, keine Löschungen außerhalb des Repos.
 
 ## Teil 1: Hochladen & online stellen
-1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **108 Tests** in `src/` (Stand 23.12.2026, Version 0.11). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
+1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **115 Tests** in `src/` (Stand 23.12.2026, Version 0.11). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
 2. Git ist bereits initialisiert (Branch `main`). Datenschutz-Prüfung wie oben, dann erster Commit.
 3. Neues GitHub-Repository **`haushaltsbuch`** im Konto des Nutzers anlegen.
    - Hinweis: GitHub Pages ist im kostenlosen Konto nur für **öffentliche** Repositories verfügbar. Das ist hier unkritisch, weil keine Daten und keine Geheimnisse im Code sind. Falls der Nutzer ein Pro-Konto hat, geht auch privat. Im Zweifel den Nutzer fragen.
@@ -149,3 +149,11 @@ Test auf einem Android-Handy (Chrome) mit einer Person ohne Vorwissen. Ersetzt f
 ## Version 0.11.1 – Einführung: Schritte in der Bildschirmmitte (Stand 23.12.2026)
 
 - Rückmeldung vom iPhone: Die hervorgehobenen Felder standen zu weit oben. `centre` in `src/components/Tour.tsx` scrollt Ziel und Hinweis jetzt gemeinsam in die Mitte des sichtbaren Bereichs, bei Eingabefeldern auf Touch-Geräten in die Mitte des Teils über der Tastatur. Sonst keine Änderung. Weiterhin 108 Tests.
+
+## Version 0.11.2 – Sackgasse beim Aufteilen behoben (Stand 23.12.2026)
+
+- Befund aus dem Test: In der Einführung beim Aufteilen nur einen Betrag eingetippt → „Speichern“ blieb grau, ohne Erklärung, und es half nur „Beenden“.
+- `src/lib/split.ts` (`splitResult`): Leere Zeilen stören nicht, ein Posten ohne Kategorie landet unter „Sonstiges“ (wie eine normale Ausgabe). Fehlt wirklich etwas, steht es in Worten am Posten und über „Speichern“.
+- Einführung: Beim Aufteilen erscheint „Weiter“ erst, wenn alles aufgeht; sonst steht dort, was zu tun ist. Stimmt es beim Speichern doch nicht, geht sie zum Aufteilen zurück.
+- Ist der Betrag vollständig verteilt (Rest null), geht die Hauptbeschreibung nicht verloren: `splitBookings` setzt sie zu den Posten („Klopapier (Wocheneinkauf)“; Posten ohne Namen übernehmen sie). Das Formular kündigt es vor dem Speichern an.
+- Tests: `src/lib/split.test.ts` (115 gesamt).

@@ -296,3 +296,25 @@ Die lokale Einstellung ist durch den `sync:`-Ausschluss nicht in exportierten Si
 Darstellungshinweis: Die Position wird einmal beim Wechsel zum Ziel berechnet. Ändert sich der sichtbare Bereich erst danach, etwa während sich eine Bildschirmtastatur öffnet, erfolgt keine erneute Berechnung anhand eines `visualViewport`-Ereignisses. Ob dies auf dem betreffenden iPhone sichtbar stört, wurde nicht auf einem echten Gerät geprüft. Dies ist eine Darstellungsfrage und gemäß Auftrag kein Veröffentlichungsblocker.
 
 108/108 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Testbetragsabgleich ergab keine Treffer; ausgeschlossene Dateien waren nicht für den Commit vorgesehen. Der Build meldet weiterhin das Hauptpaket knapp über 500 kB.
+
+## Review Version 0.11.2 durch Codex
+
+**Mittel – Hauptbeschreibung geht bei vollständig aufgeteiltem Betrag verloren** (`src/components/EntrySheet.tsx:229`): Ist die Summe der extra aufgeführten Posten genau gleich dem Gesamtbetrag, ist der Rest null. Beim Speichern wird dann kein Restposten erzeugt, und der Text aus dem oberen Feld „Wofür?“ wird ausschließlich für diesen nicht erzeugten Restposten weitergegeben. Beispiel: Gesamtbetrag 10 €, oben „Wocheneinkauf“, zusätzlicher Posten 10 € „Klopapier“. Der Betrag wird korrekt gespeichert, aber „Wocheneinkauf“ verschwindet ohne Hinweis. Empfehlung: Die Hauptbeschreibung auch bei Rest null eindeutig erhalten oder vor dem Speichern darauf hinweisen und eine bewusste Entscheidung verlangen; einen Test für diesen Fall ergänzen.
+
+Die rechnerische Prüfung in `splitResult` und die Übergabe der Beträge erhalten bei gültigen Eingaben Gesamtbetrag = Rest + Posten; unvollständige oder überhöhte Posten verhindern das Speichern. Bei der statischen Prüfung der weiteren Einführungsschritte wurde keine weitere belastbare Sackgasse festgestellt; ein vollständiger Test auf einem echten Mobilgerät wurde nicht durchgeführt.
+
+112/112 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Testbetragsabgleich ergab keine Treffer; ausgeschlossene Dateien waren nicht für den Commit vorgesehen. Veröffentlichung bis zur Klärung der Beschreibung zurückgestellt.
+
+### Umsetzung Version 0.11.2 (Claude, 23.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Mittel – Hauptbeschreibung geht bei vollständig aufgeteiltem Betrag verloren | ✅ behoben | `splitBookings` in `src/lib/split.ts` erzeugt die Buchungen: Mit Rest trägt der Rest die Hauptbeschreibung. Ohne Rest steht sie bei den Posten („Klopapier (Wocheneinkauf)“), Posten ohne Namen übernehmen sie. Das Formular kündigt das vor dem Speichern an. |
+
+Drei neue Tests, darunter für mehrere Beträge und mit/ohne Postennamen: Summe = Gesamtbetrag, und jede Beschreibung kommt vor. Fall im Browser (Chromium und WebKit) nachgestellt. 115/115 Tests, `tsc`, Build.
+
+### Nachprüfung Version 0.11.2 durch Codex
+
+Der gemeldete Beschreibungsverlust ist für die geprüften Fälle behoben: Bei positivem Rest trägt dieser die Hauptbeschreibung; bei Rest null wird sie an die Posten angehängt beziehungsweise von namenlosen Posten übernommen. `EntrySheet` verwendet `splitBookings` nur nach erfolgreicher Prüfung und übergibt die erzeugten Posten an `addSplit`; die Summe bleibt erhalten. Der Hinweis im Formular kündigt die Behandlung bei Rest null an. Die neuen Tests decken Rest, vollständige Verteilung und verschiedene Postennamen ab.
+
+Ergebnis: 115/115 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Testbetragsabgleich ergab keine Treffer; ausgeschlossene Dateien waren nicht für den Commit vorgesehen. Der Build weist weiterhin auf das Hauptpaket knapp über 500 kB hin. Ein eigener interaktiver Browsertest wurde bei dieser Nachprüfung nicht durchgeführt.
