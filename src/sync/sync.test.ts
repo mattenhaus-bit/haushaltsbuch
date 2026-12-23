@@ -355,3 +355,62 @@ describe('Synchronisation zwischen zwei Geräten', () => {
     });
   });
 });
+
+describe('Wiederherstellungsschlüssel geht nicht verloren', () => {
+  const PW = 'mein-tresor-passwort';
+  let drive: MemoryDrive;
+  let pc: HaushaltDB;
+  const shown = async () => ((await pc.settings.get('sync:pendingKey'))?.value as { key: string } | undefined)?.key;
+
+  beforeEach(async () => {
+    drive = new MemoryDrive();
+    pc = new HaushaltDB(`key-${++n}`);
+    setDb(pc);
+    resetClock();
+    await seedIfEmpty();
+  });
+
+  it('bleibt nach der Einrichtung auf dem Gerät, bis das Notieren bestätigt ist', async () => {
+    const key = await new SyncEngine(drive).setupVault(PW);
+    expect(await shown()).toBe(key);
+    const neu = new SyncEngine(drive); // App neu gestartet, inzwischen synchronisiert
+    await neu.syncOnce();
+    expect(await shown()).toBe(key);
+    await neu.confirmRecoveryKey();
+    expect(await shown()).toBeUndefined();
+    await openVault((await neu.remoteVault())!, key);
+  });
+
+  it('steht nie in einer Sicherungsdatei oder in Drive', async () => {
+    const key = await new SyncEngine(drive).setupVault(PW);
+    await new SyncEngine(drive).syncOnce();
+    expect(await A.exportBackup()).not.toContain(key);
+    for (const f of drive.files.values()) expect(new TextDecoder().decode(f.data)).not.toContain(key);
+    await A.importBackup(await A.exportBackup()); // Sicherung einspielen löscht ihn nicht
+    expect(await shown()).toBe(key);
+  });
+
+  it('App stürzt direkt nach dem Hochladen ab: Schlüssel ist schon gesichert und bleibt nach dem Entsperren', async () => {
+    const upload = drive.upload.bind(drive);
+    drive.upload = async (name, data) => { const r = await upload(name, data); if (name === 'vault.json') throw new Error('Verbindung weg'); return r; };
+    await expect(new SyncEngine(drive).setupVault(PW)).rejects.toThrow('Verbindung weg');
+    drive.upload = upload;
+    const key = (await shown())!;
+    await new SyncEngine(drive).changePassword(PW, 'neues-tresor-passwort'); // ändert nichts am Schlüssel
+    await new SyncEngine(drive).unlock('neues-tresor-passwort');
+    expect(await shown()).toBe(key);
+    await openVault((await new SyncEngine(drive).remoteVault())!, key);
+  });
+
+  it('ein Schlüssel zu einem anderen Tresor wird nicht angezeigt', async () => {
+    drive.upload = async () => { throw new Error('offline'); };
+    await expect(new SyncEngine(drive).setupVault(PW)).rejects.toThrow('offline');
+    const other = new MemoryDrive();
+    const phone = new HaushaltDB(`key-phone-${n}`);
+    setDb(phone); await seedIfEmpty();
+    await new SyncEngine(other).setupVault(PW);
+    setDb(pc);
+    await new SyncEngine(other).unlock(PW);
+    expect(await shown()).toBeUndefined();
+  });
+});

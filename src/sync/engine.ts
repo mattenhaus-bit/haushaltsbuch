@@ -60,8 +60,15 @@ const K = {
   /** je Gerät: höchster bereits empfangener Zeitstempel (wird in jede Datei geschrieben) */
   seen: 'sync:seen',
   /** höchster bekannter Zeitstempel (Untergrenze für die eigene Uhr) */
-  clock: 'sync:clock'
+  clock: 'sync:clock',
+  /** Wiederherstellungsschlüssel, solange der Nutzer das Notieren noch nicht bestätigt hat */
+  pendingKey: 'sync:pendingKey'
 } as const;
+
+/** Gehört zum angegebenen Tresor; nur auf diesem Gerät, nie in Sicherungen oder in Drive */
+export interface PendingKey { key: string; vault: VaultFile }
+/** Der Schlüsselteil bleibt auch nach einer Passwortänderung gleich */
+const sameKey = (a: VaultFile, b: VaultFile) => a.byRecovery.data === b.byRecovery.data;
 
 /** Sicherheitsfenster: Änderungen, deren Speicherung sich etwas verzögert hat, werden trotzdem erfasst */
 const PUSH_WINDOW_MS = 10_000;
@@ -130,18 +137,28 @@ export class SyncEngine {
     return JSON.parse(dec.decode(await this.drive.download(f.id))) as VaultFile;
   }
 
-  /** Ersteinrichtung auf dem ersten Gerät. Gibt den Wiederherstellungsschlüssel zurück (nur einmal anzeigen!). */
+  /**
+   * Ersteinrichtung auf dem ersten Gerät. Gibt den Wiederherstellungsschlüssel zurück.
+   * Er wird VOR dem Hochladen lokal vermerkt und bleibt dort, bis confirmRecoveryKey() das Notieren bestätigt –
+   * so geht er weder beim Seitenwechsel noch beim Schließen der App verloren.
+   */
   setupVault(password: string): Promise<string> {
     return this.serial(async () => {
       if (password.length < 10) throw new Error('Das Passwort muss mindestens 10 Zeichen lang sein.');
       if (await this.remoteVault()) throw new Error('In Google Drive gibt es bereits einen Tresor. Bitte entsperren statt neu einrichten.');
       const { vault, dek, recoveryKey } = await createVault(password);
+      await set(K.pendingKey, { key: recoveryKey, vault } satisfies PendingKey);
       await this.drive.upload(VAULT, enc.encode(JSON.stringify(vault)), 'application/json');
       await set(K.vault, vault);
       await storeDek(dek);
       await this.makeSnapshot([]); // vollständiger Startstand für weitere Geräte
       return recoveryKey;
     });
+  }
+
+  /** Nutzer hat den Wiederherstellungsschlüssel notiert: lokale Kopie löschen */
+  async confirmRecoveryKey() {
+    await db.settings.delete(K.pendingKey);
   }
 
   /** Anzahl eigener, noch nicht synchronisierter Datensätze (z. B. Testeinträge vor dem ersten Verbinden) */
@@ -158,6 +175,9 @@ export class SyncEngine {
       const vault = await this.remoteVault();
       if (!vault) throw new Error('In Google Drive wurde noch kein Tresor gefunden.');
       const dek = await openVault(vault, secret);
+      // Einrichtung war kurz vor dem Ende abgebrochen: Schlüssel weiter anzeigen, aber nur, wenn er zu diesem Tresor gehört
+      const pending = await get<PendingKey | null>(K.pendingKey, null);
+      if (pending && !sameKey(pending.vault, vault)) await this.confirmRecoveryKey();
       if (opts.discardLocal) {
         await db.transaction('rw', SYNC_TABLES.map((t) => db.table(t)), async () => {
           for (const t of SYNC_TABLES) await db.table(t).clear();

@@ -76,6 +76,17 @@ describe('Einführung anbieten', () => {
     expect(await A.endTour(eins)).toBe(1);
   });
 
+  it('auch die Beispiel-Einnahme wird gelöscht; echte Einnahmen bleiben', async () => {
+    const example = await A.beginTour();
+    const echt = await A.addIncome({ amount: 3716, date: '2030-03-05', categoryId: 'inc-gehalt' });
+    const beispiel = await A.addIncome({ example, amount: 3642, date: '2030-03-28', categoryId: 'inc-gehalt' });
+    expect((await db.transactions.get(beispiel))!.month).toBe('2030-04');
+    expect(await A.endTour(example)).toBe(1);
+    expect(await lebt(echt)).toBe(true);
+    expect(await lebt(beispiel)).toBe(false);
+    await expect(A.addIncome({ example, amount: 3642, date: '2030-03-05', categoryId: 'inc-gehalt' })).rejects.toThrow(A.ExampleEnded);
+  });
+
   it('Durchlauf beendet: Beispiel wird nicht geschrieben und das Speichern schlägt sichtbar fehl', async () => {
     const example = await A.beginTour();
     await A.endTour(example);

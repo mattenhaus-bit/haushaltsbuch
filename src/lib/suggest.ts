@@ -250,3 +250,30 @@ export function categoryForEntry(text: string, shop: string, items: HistoryItem[
     ?? usable(categoryForText(shop, shops, merchants, categories))
     ?? usable(categoryForText(shop, items, merchants, categories));
 }
+
+/**
+ * Alle schon benutzten Läden, die häufigsten zuerst. Neuere Einkäufe zählen mehr (nach einem halben Jahr
+ * noch halb), damit ein früher oft besuchter Laden langsam nach hinten rückt. Danach die Schnellwahl-Läden,
+ * in denen noch nie eingekauft wurde.
+ */
+export function rankShops(txs: Transaction[], merchants: MerchantRule[], today: string): { label: string; count: number }[] {
+  const rules = merchants.filter((m) => !m.deleted);
+  const known = new Map(rules.map((m) => [norm(m.label), m.label]));
+  const now = Date.parse(today);
+  const map = new Map<string, { label: string; count: number; score: number; last: string }>();
+  for (const t of txs) {
+    if (t.deleted || t.kind !== 'expense') continue;
+    // früher stand der Laden auch im Beschreibungsfeld – dann zählt er, wenn er als Laden bekannt ist
+    const label = t.merchant?.trim() || known.get(norm(t.text ?? ''));
+    const key = norm(label ?? '');
+    if (!label || !key) continue;
+    const e = map.get(key) ?? { label: known.get(key) ?? label, count: 0, score: 0, last: '' };
+    e.count++;
+    e.score += 0.5 ** (Math.max(0, now - Date.parse(t.date)) / (182 * 864e5));
+    if (t.date >= e.last) { e.last = t.date; e.label = known.get(key) ?? label; } // gepflegte Schreibweise geht vor
+    map.set(key, e);
+  }
+  const used = [...map.values()].sort((a, b) => b.score - a.score || a.label.localeCompare(b.label, 'de'));
+  const rest = rules.filter((m) => m.quick && !map.has(norm(m.label))).map((m) => ({ label: m.label, count: 0 }));
+  return [...used.map(({ label, count }) => ({ label, count })), ...rest];
+}

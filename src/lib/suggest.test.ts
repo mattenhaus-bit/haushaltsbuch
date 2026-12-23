@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDb, type Category, type Transaction } from '../db/schema';
 import { seedIfEmpty } from '../db/seed';
-import { buildHistory, categoryForEntry, categoryForText, norm, suggestCategories, suggestTexts } from './suggest';
+import { buildHistory, categoryForEntry, categoryForText, norm, rankShops, suggestCategories, suggestTexts } from './suggest';
 
 let ctx: { categories: Category[]; catById: Map<string, Category>; merchants: import('../db/schema').MerchantRule[]; txs: Transaction[] };
 
@@ -135,5 +135,27 @@ describe('„Wofür?“ und „Wo?“', () => {
     expect(name('Eiscreme', '')).toBe('Lebensmittel & Getränke');
     expect(name('Haarfarbe', '')).toBe('Körperpflege & Kosmetik');
     expect(name('Kleine', '')).toBeUndefined(); // nicht „Leine“
+  });
+});
+
+describe('Läden-Leiste', () => {
+  const buy = (id: string, merchant: string | undefined, date: string, text?: string) => ({ ...tx(id, '', 'exp-sonstiges', date), text, merchant }) as Transaction;
+  const labels = (txs: Transaction[]) => rankShops(txs, ctx.merchants, '2030-06-30').map((x) => x.label);
+
+  it('alle benutzten Läden, die häufigsten zuerst, danach unbenutzte Vorschläge', () => {
+    const got = labels([buy('1', 'Laden A', '2030-06-01'), buy('2', 'Laden B', '2030-06-02'), buy('3', 'laden b', '2030-06-03'), buy('4', 'Laden C', '2030-06-04'), buy('5', 'Laden B', '2030-06-05'), buy('6', 'Laden C', '2030-06-06')]);
+    expect(got.slice(0, 3)).toEqual(['Laden B', 'Laden C', 'Laden A']);
+    expect(got).toContain('Aldi');
+    expect(new Set(got.map((x) => x.toLowerCase())).size).toBe(got.length);
+  });
+  it('früher oft besuchte Läden rücken nach hinten', () => {
+    const old = [1, 2, 3, 4].map((n) => buy(`o${n}`, 'Früher', `2028-01-0${n}`));
+    expect(labels([...old, buy('n1', 'Neu', '2030-06-20'), buy('n2', 'Neu', '2030-06-21')]).slice(0, 2)).toEqual(['Neu', 'Früher']);
+  });
+  it('Laden im alten Beschreibungsfeld zählt mit, andere Beschreibungen nicht', () => {
+    const got = labels([buy('1', undefined, '2030-06-01', 'Lidl'), buy('2', undefined, '2030-06-01', 'Schuhe')]);
+    expect(got[0]).toBe('Lidl');
+    expect(labels([buy('1', 'lidl', '2030-06-01')])[0]).toBe('Lidl'); // gepflegte Schreibweise
+    expect(got).not.toContain('Schuhe');
   });
 });

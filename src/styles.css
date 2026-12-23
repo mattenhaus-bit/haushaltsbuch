@@ -424,16 +424,38 @@ details.hiddencats summary { cursor: pointer; font-size: 14px; font-weight: 700;
 .splitrest { margin-top: 8px; font-size: 14px; color: var(--text-2); }
 .splitrest.neg { color: var(--neg); font-weight: 700; }
 
-/* Einführung (Schritt-für-Schritt-Hinweise) */
-.tour { position: fixed; inset: 0; z-index: 90; pointer-events: none; }
-.tourdim { position: fixed; background: rgba(8, 14, 26, 0.55); pointer-events: auto; }
-.tourring { position: fixed; border-radius: 14px; box-shadow: 0 0 0 3px var(--accent, #4f7cff), 0 0 0 9px color-mix(in srgb, var(--accent, #4f7cff) 30%, transparent); pointer-events: none; transition: all .18s ease; }
-.tourbubble { position: fixed; left: 50%; margin-left: min(-170px, calc(-50vw + 12px)); width: min(340px, calc(100vw - 24px)); pointer-events: auto; background: var(--surface); color: var(--text); border-radius: 16px; padding: 14px 16px; box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.55); }
+/* Einführung: Rahmen am Ziel selbst, Hinweis im Seitenfluss darunter – nichts kann verrutschen */
+[data-tour-on] { box-shadow: 0 0 0 4px var(--bg), 0 0 0 7px var(--accent) !important; border-radius: 14px; scroll-margin: 16px; }
+.plus[data-tour-on] { border-radius: 18px; }
+:root[data-touring='on'] :is(.main, .sheet > *, .sheet form > *, .nav > *, .seg > button) { transition: opacity .2s ease; }
+:root[data-touring='on'] :is(.main, .sheet > *, .sheet form > *, .nav > *, .seg > button):not([data-tour-on], .tourhost, :has([data-tour-on])) { opacity: .35; }
+:root[data-touring='on'] :is(.sheet, .main) { padding-bottom: 60vh; }
+.tourdim { position: fixed; inset: 0; z-index: 90; background: rgba(8, 14, 26, 0.55); display: grid; place-items: center; padding: 12px; }
+.tourbubble { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.45); max-width: 360px; text-align: left; }
+.tourbubble.inline { max-width: none; margin: 18px 0 16px; }
+.tourbubble.float { position: fixed; z-index: 90; width: min(340px, calc(100vw - 24px)); }
+.tourbubble.float:not([style*='left']) { left: 50%; transform: translateX(-50%); }
 .tourbubble b { display: block; font-size: 16px; margin-bottom: 4px; }
 .tourbubble p { margin: 0 0 12px; font-size: 14px; line-height: 1.45; }
 .tourstep { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
-.tourbtns { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-@media (prefers-reduced-motion: reduce) { .tourring { transition: none; } }
+.tourbar { height: 4px; border-radius: 2px; background: var(--surface-3); margin-bottom: 12px; overflow: hidden; }
+.tourbar i { display: block; height: 100%; background: var(--accent); }
+.tourbtns { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 36px; }
+.tourbubble.party { position: relative; text-align: center; padding-top: 20px; }
+.tourbubble.party b { font-size: 21px; }
+.tourbubble.party .tourbtns { justify-content: center; }
+.tourparty { font-size: 60px; line-height: 1; margin-bottom: 10px; animation: partypop .7s cubic-bezier(.3, 1.6, .5, 1) both; }
+.confetti { position: absolute; left: 50%; top: 52px; pointer-events: none; }
+.confetti i { position: absolute; width: 8px; height: 13px; border-radius: 2px; opacity: 0; animation: confetti 2.4s cubic-bezier(.15, .7, .4, 1) both; }
+.confetti i:nth-child(3n) { width: 9px; height: 9px; border-radius: 50%; }
+@keyframes partypop { from { transform: scale(0) rotate(-35deg); } }
+@keyframes confetti {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  55% { opacity: 1; transform: translate(var(--x), var(--y)) rotate(var(--r)); }
+  100% { opacity: 0; transform: translate(calc(var(--x) * 1.15), calc(var(--y) + 190px)) rotate(calc(var(--r) * 2)); }
+}
+@media (prefers-reduced-motion: reduce) { .confetti { display: none; } .tourparty { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root[data-touring] * { transition: none !important; } }
 
 .linkbtn.quiet { display: block; margin: 12px auto 0; padding: 8px; color: var(--text-2); font-weight: 600; }
 .splitpart .catchip { width: 100%; margin-top: 6px; }
@@ -448,3 +470,30 @@ details.hiddencats summary { cursor: pointer; font-size: 14px; font-weight: 700;
 .startrow .tick { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-size: 14px; font-weight: 700; }
 .startrow.ok .tick { background: var(--pos); border-color: var(--pos); color: #fff; }
 .startrow.ok .title { color: var(--text-2); }
+
+/* Läden: wischbare Leiste und vollständige Liste */
+.chip.more { border-style: dashed; color: var(--accent); }
+.allshops { margin-top: 8px; max-height: 236px; overflow-y: auto; overscroll-behavior: contain; }
+/* „Mehr“ als Menü mit Unterseiten */
+.moregrid { display: grid; gap: 20px; align-items: start; }
+.moregrid > * { min-width: 0; }
+@media (min-width: 900px) { .moregrid { grid-template-columns: 340px 1fr; } }
+.grouphead { font-size: 13px; font-weight: 700; color: var(--text-2); margin: 14px 4px 6px; }
+.moregrid nav > div:first-child .grouphead { margin-top: 0; }
+.menurow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 58px; padding: 9px 0; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.menurow:last-child { border-bottom: 0; }
+.menurow .grow { flex: 1; min-width: 0; }
+.menurow .title, .menurow .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menurow .title { font-weight: 600; }
+.menurow .sub { font-size: 13px; color: var(--muted); }
+.menurow.on .title { color: var(--accent); }
+.menurow:focus-visible, .backbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
+.subhead { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.subhead h1 { font-size: 24px; }
+.backbtn { flex: none; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); font-size: 26px; line-height: 1; padding: 0 0 3px; }
+.pagetitle { font-size: 20px; margin: 0; }
+.catrow .grow { cursor: pointer; }
+.subcats { padding: 8px 0 12px 44px; border-bottom: 1px solid var(--line); }
+
+.keynote { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.keynote .btn { flex: none; }

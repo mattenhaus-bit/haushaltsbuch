@@ -16,7 +16,7 @@ import { Transactions } from './screens/Transactions';
 import { Bills } from './screens/Bills';
 // Jahresansicht erst bei Bedarf laden (kleineres Startpaket)
 const Year = lazy(() => import('./screens/Year').then((m) => ({ default: m.Year })));
-import { More } from './screens/More';
+import { keyOpen, More, type MorePage } from './screens/More';
 import { IcBills, IcHome, IcList, IcMore, IcPlus, IcYear } from './components/Icons';
 import type { JSX } from 'react';
 
@@ -44,6 +44,7 @@ async function loadPreviewData() {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [screen, setScreen] = useState<Screen>('overview');
+  const [more, setMore] = useState<{ n: number; page?: MorePage }>({ n: 0 }); // n: erneutes Antippen von „Mehr“ öffnet wieder das Menü
   const [month, setMonth] = useState<Month>(currentMonth());
   const [entry, setEntry] = useState<EntryPreset | null>(null);
   const [editTx, setEditTx] = useState<Transaction | null>(null);
@@ -96,28 +97,34 @@ export default function App() {
       <nav className="nav">
         <div className="brand"><i>€</i>Haushaltsbuch</div>
         {NAV.slice(0, 2).map(([s, Ic, l]) => (
-          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
+          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => { setMore((m) => ({ n: m.n + 1 })); setScreen(s); }} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
         ))}
-        <button className="add" data-tour="add" onClick={() => setEntry({ mode: 'expense' })} aria-label="Neue Buchung"><span className="plus"><IcPlus /></span></button>
+        <button className="add" onClick={() => setEntry({ mode: 'expense' })} aria-label="Neue Buchung"><span className="plus" data-tour="add"><IcPlus /></span></button>
         {NAV.slice(2).map(([s, Ic, l]) => (
-          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
+          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => { setMore((m) => ({ n: m.n + 1 })); setScreen(s); }} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
         ))}
       </nav>
       <main className="main">
         {import.meta.env.VITE_PREVIEW && (
           <div className="banner">Vorschau: Jan–Okt 2026 sind <b>Testdaten aus deiner Excel</b> (vorläufig, ungeprüft). Daten bleiben nur in diesem Browser, bitte noch nichts Echtes pflegen.</div>
         )}
-        {screen === 'overview' && <Overview d={d} month={month} setMonth={setMonth} openEntry={setEntry} go={setScreen} onEdit={setEditTx} />}
+        {keyOpen(d) && screen !== 'more' && (
+          <div className="note keynote" role="status">
+            <span className="grow"><b>Wiederherstellungsschlüssel notieren.</b> Ohne ihn kommst du nicht mehr an deine Daten in Google Drive, falls du das Passwort vergisst.</span>
+            <button className="btn sm" onClick={() => { setMore((m) => ({ n: m.n + 1, page: 'sync' })); setScreen('more'); }}>Anzeigen</button>
+          </div>
+        )}
+        {screen === 'overview' && <Overview d={d} month={month} setMonth={setMonth} openEntry={setEntry} go={(x) => { setMore((m) => ({ n: m.n + 1, page: x === 'more' ? 'pots' : undefined })); setScreen(x); }} onEdit={setEditTx} />}
         {screen === 'tx' && <Transactions d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'bills' && <Bills d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'year' && <Suspense fallback={<div className="empty">Lädt …</div>}><Year d={d} /></Suspense>}
-        {screen === 'more' && <More d={d} toast={setToast} startTour={() => setTour(true)} />}
+        {screen === 'more' && <More key={more.n} initial={more.page} d={d} toast={setToast} startTour={() => setTour(true)} />}
       </main>
       {entry && <EntrySheet d={d} mode={entry.mode} preset={entry} example={tourRun} onClose={() => setEntry(null)} onSaved={saved} />}
       {editTx && <EntrySheet d={d} edit={editTx} onClose={() => setEditTx(null)} onSaved={saved} />}
       {toast && <Toast text={toast} onDone={clearToast} />}
       <UpdateBar />
-      {tour && <Tour onEnd={endTour} onRun={setTourRun} goHome={goHome} />}
+      {tour && <Tour d={d} month={month} setMonth={setMonth} onEnd={endTour} onRun={setTourRun} goHome={goHome} />}
     </div>
   );
 }

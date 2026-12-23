@@ -125,8 +125,8 @@ export async function clearAbandonedTours(open?: string[]): Promise<number> {
   return endRuns((r) => !live.includes(r));
 }
 
-/** Ausgaben schreiben; Beispielbuchungen nur, solange ihr Durchlauf noch läuft */
-async function putExpenses(txs: Transaction[], example?: string) {
+/** Neue Buchungen schreiben; Beispielbuchungen nur, solange ihr Durchlauf noch läuft */
+async function putNew(txs: Transaction[], example?: string) {
   if (!example) { await db.transactions.bulkPut(txs); return; }
   await db.transaction('rw', [db.transactions, db.settings], async () => {
     if (!(await db.settings.get(RUN + example))) throw new ExampleEnded();
@@ -154,7 +154,7 @@ async function expenseTx(e: ExpenseInput): Promise<Transaction> {
 
 export async function addExpense(e: ExpenseInput) {
   const tx = await expenseTx(e);
-  await putExpenses([tx], e.example);
+  await putNew([tx], e.example);
   return tx.id;
 }
 
@@ -168,17 +168,17 @@ export async function addSplit(s: { date: Day; merchant?: string; potId?: string
   const splitId = parts.length > 1 ? newId() : undefined;
   const txs: Transaction[] = [];
   for (const p of parts) txs.push(await expenseTx({ amount: p.amount, date: s.date, text: p.text, merchant: s.merchant, categoryId: p.categoryId, potId: s.potId, splitId }));
-  await putExpenses(txs, s.example);
+  await putNew(txs, s.example);
   return txs.map((t) => t.id);
 }
 
-export async function addIncome(i: { amount: Cents; categoryId: string; date: Day; text?: string; month?: Month }) {
+export async function addIncome(i: { amount: Cents; categoryId: string; date: Day; text?: string; month?: Month; example?: string }) {
   const shift = await getSetting<number>('incomeShiftDay', 25);
   const tx = await stamp<Transaction>({
     kind: 'income', date: i.date, month: i.month ?? budgetMonthForIncome(i.date, shift), amount: i.amount,
     accountId: await budgetAccount(), categoryId: i.categoryId, text: i.text?.trim() || undefined
   });
-  await db.transactions.put(tx);
+  await putNew([tx], i.example);
   return tx.id;
 }
 

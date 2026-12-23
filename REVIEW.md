@@ -260,3 +260,31 @@ Neue Tests: zweiter Start bei laufendem und abgebrochenem Durchlauf, zwei gleich
 Der zuletzt gemeldete Fall ist im normalen Ablauf mit verfügbaren Web Locks behoben: Jeder Durchlauf hat eine eigene Kennung und Sperre; das Beenden betrifft nur diesen Durchlauf. Ein beendeter Durchlauf führt beim Speichern zu `ExampleEnded` und einer entsprechenden Meldung. Die Markierung wird vom Einführungs-Tab bis zur transaktionalen Speicherung weitergereicht. Die 100 Tests, der Build und `npm audit` bestanden; der Testbetragsabgleich ergab keine Treffer.
 
 **Niedrig – mögliches Zeitfenster beim gleichzeitigen App-Start:** `clearAbandonedTours` ermittelt die gehaltenen Sperren vor seiner Datenbanktransaktion. Startet genau dazwischen ein neuer Durchlauf und wird dessen Einstellung vor der Aufräumtransaktion geschrieben, fehlt seine Kennung noch in der Momentaufnahme und er kann als abgebrochen beendet werden. Die anschließende Beispielbuchung wird nicht gespeichert und das Formular meldet dies durch `ExampleEnded`; echte Buchungen sind nicht betroffen. Empfehlung: die Entscheidung über das Aufräumen je Durchlauf mit der zugehörigen Sperre koordinieren und diesen zeitlichen Ablauf testen. Browser ohne Web Locks verwenden den dokumentierten Rückfall mit derselben Fehlermeldung. Entsprechend der Vorgabe ist dies kein Veröffentlichungsblocker.
+
+## Review Version 0.11
+
+**Hoch – einmalig angezeigter Wiederherstellungsschlüssel kann bei Navigation verloren gehen** (`src/App.tsx:115`, `src/screens/More.tsx:181`, `src/screens/SyncCard.tsx:67`): Innerhalb von „Mehr“ bleibt `SyncCard` beim Zurückgehen zwar eingebunden. Beim Wechsel zu einer anderen Hauptseite oder erneutem Antippen von „Mehr“ wird `More` jedoch ausgehängt beziehungsweise durch den veränderten React-Schlüssel neu aufgebaut. Der nur im Komponentenstatus gehaltene Schritt `showKey` und sein Schlüssel gehen dabei verloren, auch während die Tresoreinrichtung noch läuft. Der Tresor kann bereits angelegt sein; der Schlüssel wird laut Anzeige nur einmal ausgegeben. Vergisst der Nutzer später das Tresor-Passwort, fehlt dadurch die vorgesehene Wiederherstellungsmöglichkeit und der Zugriff auf verschlüsselte Daten kann verloren gehen. Empfehlung: den Einrichtungsvorgang und die Schlüsselanzeige über Hauptnavigation und Remount hinweg sicher erhalten oder Navigation bis zur bestätigten Sicherung verhindern; außerdem einen Test mit Seitenwechsel während und nach `setupVault` ergänzen. Nicht durch tatsächliches Anlegen eines Google-Tresors getestet; Befund anhand des Zustands- und Navigationscodes.
+
+Handy-Browsertest (isoliertes lokales Profil): Einführung mit Einnahme, Ausgabe und eigenhändigem Löschen bis zum Glückwunsch durchlaufen; Buchungsliste danach leer. Einführung nach erfasster Beispieleinnahme abgebrochen; Buchungsliste danach leer. Alle acht Unterbereiche von „Mehr“ geöffnet und jeweils mit Browser-Zurück verlassen. Zwei erfundene Ausgaben über „Speichern und nächster Laden“/„Speichern“ ergaben zusammen 14,50 €. Kein Google-Login oder echter Tresor verwendet.
+
+104/104 Tests bestanden, Build erfolgreich (Hinweis auf Hauptpaket knapp über 500 kB), `npm audit` ohne Befund. Veröffentlichung wegen des möglichen Verlusts der Wiederherstellungsmöglichkeit zurückgestellt.
+
+### Umsetzung Version 0.11 (Claude, 23.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Hoch – Wiederherstellungsschlüssel geht bei Navigation verloren | ✅ behoben | Der Schlüssel hängt nicht mehr am Bildschirmzustand. `setupVault` vermerkt ihn als gerätebezogene Einstellung `sync:pendingKey`, noch bevor der Tresor hochgeladen wird. `SyncCard` zeigt ihn, bis `confirmRecoveryKey` nach dem Häkchen die lokale Kopie löscht. Solange er offen ist, erscheint auf jeder anderen Hauptseite ein Hinweis mit „Anzeigen“. Das deckt auch Neuladen, Schließen der App und einen Abbruch direkt nach dem Hochladen ab. Nach dem Entsperren eines anderen Tresors wird ein nicht passender Schlüssel verworfen (Vergleich über `byRecovery`). |
+
+Abwägung: Bis zur Bestätigung liegt der Schlüssel lesbar auf dem Gerät. Dort sind auch die Buchungen selbst nicht verschlüsselt, der Schutz gilt den Dateien in Drive. In Sicherungsdateien und Drive gelangt er nicht (Test).
+
+Neue Tests: Neustart und Synchronisation vor der Bestätigung, Sicherungsdatei und Drive ohne Schlüssel, Abbruch direkt nach dem Hochladen samt Passwortänderung, fremder Tresor. Im Browser mit simuliertem Drive: Wechsel der Hauptseite, erneutes „Mehr“, Neuladen, Bestätigen. 108/108 Tests, `tsc`, Build, Sync-Test mit zwei Geräten, Einführung und „Mehr“ erneut durchgespielt. Kein echter Google-Tresor angelegt.
+
+Hinweis zur Paketgröße (knapp über 500 kB): nur eine Empfehlung des Build-Werkzeugs, für 0.11 nicht geändert.
+
+### Nachprüfung Version 0.11 durch Codex
+
+Der zuletzt gemeldete Navigationsbefund ist für die geprüften Abläufe behoben: `setupVault` speichert den offenen Wiederherstellungsschlüssel vor dem Upload gerätebezogen; die Anzeige wird aus dieser Einstellung gespeist und bleibt bei Seitenwechsel und erneutem Laden erhalten. Erst die bestätigte Aktion entfernt die lokale Kopie. Nach einem unterbrochenen Upload behält `unlock` den passenden Schlüssel und verwirft den eines anderen Tresors. Die Tests decken unter anderem Neustart, Unterbrechung, Passwortänderung und fremden Tresor ab.
+
+Die lokale Einstellung ist durch den `sync:`-Ausschluss nicht in exportierten Sicherungen enthalten; die Drive-Synchronisation überträgt die synchronisierten Datentabellen, nicht die Einstellungen. Der entsprechende Test prüft Sicherung und simuliertes Drive. Die bewusst bis zur Bestätigung lesbare lokale Speicherung ist oben dokumentiert. Ein echter Google-Tresor wurde bei dieser Nachprüfung nicht angelegt.
+
+108/108 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Abgleich der Testbeträge ergab keine Treffer; Textüberschneidungen waren allgemeine Begriffe. Der Build weist weiterhin auf das Hauptpaket knapp über 500 kB hin.

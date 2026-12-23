@@ -50,7 +50,7 @@ export function Transactions({ d, month, setMonth, onEdit }: { d: AppData; month
 
   return (
     <>
-      <div className="pagehead"><div><h1>Buchungen</h1><div className="sub">{list.length} Einträge</div></div></div>
+      <div className="pagehead" data-screen="tx"><div><h1>Buchungen</h1><div className="sub">{list.length} Einträge</div></div></div>
       <MonthStrip month={month} onChange={setMonth} />
       <input className="input" placeholder="Suchen (alle Monate) …" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 10 }} />
       <div className="chips" style={{ marginBottom: 6 }}>
@@ -65,7 +65,7 @@ export function Transactions({ d, month, setMonth, onEdit }: { d: AppData; month
             <div className="daygroup flex"><span className="grow">{WEEKDAY[dt.getDay()]}, {dayLabel(day)}</span>{out > 0 && <span className="num">−{(out / 100).toFixed(2).replace('.', ',')} €</span>}</div>
             <div className="card flush">
               {txs.map((t) => (
-                <div className="row click" key={t.id} {...pressable(() => onEdit(t))}>
+                <div className="row click" data-tour={t.example ? `ex-${t.kind}` : undefined} key={t.id} {...pressable(() => onEdit(t))}>
                   <span className="cico" style={{ background: catTint(t.kind === 'transfer' ? '#8a93a3' : catColor(d, t.categoryId)) }}>{t.kind === 'transfer' ? '⇄' : catIcon(d, t.categoryId)}</span>
                   <div className="grow">
                     <div className="title">{title(t)}{t.splitId ? <span className="muted small"> · aufgeteilt</span> : t.tripId && <span className="muted small"> · Einkaufstour</span>}</div>

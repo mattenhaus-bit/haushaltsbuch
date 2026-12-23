@@ -248,7 +248,7 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
 
           {topExpenses.length > 0 && (
             <div className="card flush">
-              <div className="h2" style={{ padding: '10px 0 0' }}>Die {topExpenses.length} teuersten Ausgaben <small>{monthShort(month)}</small></div>
+              <div className="h2" style={{ padding: '10px 0 0' }}>{topExpenses.length === 1 ? 'Teuerste Ausgabe' : `Die ${topExpenses.length} teuersten Ausgaben`} <small>{monthShort(month)}</small></div>
               {topExpenses.map((t, i) => (
                 <div className="row click topx" key={t.id} {...pressable(() => onEdit(t))}>
                   <span className="rank num">{i + 1}</span>

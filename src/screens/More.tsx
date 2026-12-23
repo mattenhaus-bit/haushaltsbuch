@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Account, Category, CategoryGroup, MerchantRule, Pot } from '../db/schema';
 import { db } from '../db/schema';
 import { stamp } from '../db/meta';
@@ -11,6 +11,7 @@ import { CategoryPicker, ConfirmButton, Field, Money, pressable, Sheet } from '.
 // Excel-Import erst bei Bedarf laden (enthält den xlsx-Leser)
 const ImportSheet = lazy(() => import('./ImportSheet').then((m) => ({ default: m.ImportSheet })));
 import { SyncCard } from './SyncCard';
+import { useSyncState } from '../sync/controller';
 import { PotSheet } from './PotSheet';
 import { removeImport, type ImportLogEntry } from '../import/apply';
 import { applyCategoryUpgrade, categoryUsage, deleteCategory, hasCategoryV2, planCategoryUpgrade, PROTECTED_CATEGORIES } from '../db/categories';
@@ -20,7 +21,41 @@ import { readSaveTime } from '../lib/saveTime';
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const GROUPS: [CategoryGroup, string][] = [['expense', 'Ausgaben'], ['income', 'Einnahmen'], ['bill', 'Fixkosten-Bereiche']];
 
-export function More({ d, toast, startTour }: { d: AppData; toast: (m: string) => void; startTour: () => void }) {
+/** Tresor eingerichtet, aber der Wiederherstellungsschlüssel ist noch nicht als notiert bestätigt */
+export const keyOpen = (d: AppData) => !!d.settings['sync:vault'] && !!d.settings['sync:pendingKey'];
+
+export type MorePage = 'cats' | 'shops' | 'pots' | 'accounts' | 'sync' | 'backup' | 'excel' | 'settings';
+
+/** Breiter Bildschirm: Menü und Bereich nebeneinander */
+function useWide() {
+  const mq = '(min-width: 900px)';
+  return useSyncExternalStore((l) => { const m = window.matchMedia(mq); m.addEventListener('change', l); return () => m.removeEventListener('change', l); }, () => window.matchMedia(mq).matches);
+}
+
+/** Geöffneter Bereich; am Handy führt auch die Zurück-Taste bzw. -Geste ins Menü statt aus der App */
+function useSubPage(initial: MorePage | undefined, wide: boolean): [MorePage | null, (p: MorePage) => void, () => void] {
+  const [page, setPage] = useState<MorePage | null>(null);
+  const pushed = useRef(false);
+  const open = (p: MorePage) => {
+    if (!wide && !pushed.current) { window.history.pushState({ more: p }, ''); pushed.current = true; }
+    setPage(p);
+    window.scrollTo(0, 0);
+  };
+  const back = () => { if (pushed.current) window.history.back(); else setPage(null); };
+  useEffect(() => {
+    const h = () => { pushed.current = false; setPage(null); window.scrollTo(0, 0); };
+    window.addEventListener('popstate', h);
+    if (initial) open(initial);
+    return () => {
+      window.removeEventListener('popstate', h);
+      if (pushed.current) { pushed.current = false; window.history.back(); } // Bereich gewechselt: Verlaufseintrag wieder entfernen
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return [page, open, back];
+}
+
+export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: string) => void; startTour: () => void; initial?: MorePage }) {
   const saveTime = readSaveTime();
   const [pot, setPot] = useState<Pot | 'new' | null>(null);
   const [showArchived, setShowArchived] = useState(false);
@@ -64,164 +99,262 @@ export function More({ d, toast, startTour }: { d: AppData; toast: (m: string) =
   const mains = d.categories.filter((c) => c.group === catGroup && !c.parentId);
   const lastBackup = d.settings.lastBackup as string | undefined;
 
+  const [openCat, setOpenCat] = useState<string | null>(null);
+  const [shopQ, setShopQ] = useState('');
+  const needsUpgrade = !hasCategoryV2([...d.catById.values()]);
+  const shopGroups = useMemo(() => {
+    const q = shopQ.trim().toLowerCase();
+    const map = new Map<string, MerchantRule[]>();
+    for (const m of d.merchants) {
+      if (q && !`${m.label} ${m.pattern}`.toLowerCase().includes(q)) continue;
+      const c = d.catById.get(m.categoryId);
+      const main = (c?.parentId ? d.catById.get(c.parentId)?.name : c?.name) ?? 'Ohne Kategorie';
+      map.set(main, [...(map.get(main) ?? []), m]);
+    }
+    for (const l of map.values()) l.sort((a, b) => a.label.localeCompare(b.label, 'de'));
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0], 'de'));
+  }, [d.merchants, d.catById, shopQ]);
+
+  // ---------- Menü und Unterseiten ----------
+  const wide = useWide();
+  const [page, open, back] = useSubPage(initial, wide);
+  const shown = page ?? (wide ? 'cats' : null);
+  const sync = useSyncState();
+  const lastSync = d.settings['sync:last'] as { at: string; ok: boolean } | undefined;
+  const syncText = keyOpen(d) ? 'Wichtig: Wiederherstellungsschlüssel notieren' : !d.settings['sync:vault'] ? 'Nicht eingerichtet – Daten nur auf diesem Gerät'
+    : sync.phase === 'syncing' ? 'Synchronisiere …' : sync.phase === 'needs-login' ? 'Bitte bei Google anmelden' : sync.phase === 'locked' ? 'Passwort nötig'
+      : sync.phase === 'offline' ? 'Offline' : sync.phase === 'error' || lastSync?.ok === false ? 'Letzter Versuch fehlgeschlagen'
+        : lastSync ? `Zuletzt ${new Date(lastSync.at).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : 'Verbunden';
+  const livePots = d.pots.filter((p) => !p.archived);
+  const expenseMains = d.categories.filter((c) => c.group === 'expense' && !c.parentId && !c.archived);
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const MENU: { head: string; items: [MorePage, string, string, string][] }[] = [
+    { head: 'Haushalt', items: [
+      ['cats', '🏷️', 'Kategorien', needsUpgrade ? 'Neue Standard-Kategorien verfügbar' : plural(expenseMains.length, 'Bereich für Ausgaben', 'Bereiche für Ausgaben')],
+      ['shops', '🛒', 'Läden', plural(d.merchants.length, 'Laden mit fester Kategorie', 'Läden mit fester Kategorie')],
+      ['pots', '🫙', 'Rücklagen-Töpfe', livePots.length ? `${plural(livePots.length, 'Topf', 'Töpfe')} · ${euroShort(livePots.reduce((a, p) => a + potStatus(p, d.txs).balance, 0))}` : 'Für Kosten, die nicht jeden Monat kommen'],
+      ['accounts', '🏦', 'Konten', d.accounts.map((a) => a.name).join(', ')]
+    ] },
+    { head: 'Daten', items: [
+      ['sync', '🔄', 'Synchronisation', syncText],
+      ['backup', '💾', 'Datensicherung', lastBackup ? `Letzte Datei: ${new Date(lastBackup).toLocaleDateString('de-DE')}` : 'Noch keine Datei gesichert'],
+      ['excel', '📊', 'Excel-Import', imports.length ? `Übernommen: ${imports.map((l) => l.year).join(', ')}` : 'Für die eigene Haushaltsbuch-Vorlage']
+    ] },
+    { head: 'App', items: [['settings', '⚙️', 'Einstellungen', 'Darstellung, Monatswechsel']] }
+  ];
+  const title = MENU.flatMap((g) => g.items).find((x) => x[0] === shown)?.[2];
+
   return (
     <>
-      <div className="pagehead"><div><h1>Mehr</h1><div className="sub">Töpfe, Kategorien, Einstellungen</div></div></div>
-      <div className="cols c2">
-        <div className="stack">
-          <SyncCard d={d} toast={toast} />
-          <div className="card">
-            <h2>Rücklagen-Töpfe <button className="btn sm primary" onClick={() => setPot('new')}>+ Neu</button></h2>
-            {[...d.pots.filter((p) => !p.archived), ...(showArchived ? d.pots.filter((p) => p.archived) : [])].map((p) => {
-              const st = potStatus(p, d.txs);
-              const rate = p.monthlyRate ?? Math.round(p.yearlyAmount / 12);
-              return (
-                <div className="row click" key={p.id} {...pressable(() => setPot(p))} style={{ opacity: p.archived ? 0.5 : 1 }}>
-                  <span className="cico sm" style={{ background: 'var(--surface-2)' }}>🫙</span>
-                  <div className="grow">
-                    <div className="title">{p.name}{p.archived ? ' (beendet)' : ''}</div>
-                    <div className="sub">{euroShort(rate)}/Monat · {euroShort(p.yearlyAmount)}/Jahr · fällig {p.dueMonths.map((m) => MONTH_SHORT[m - 1]).join(', ')}</div>
-                  </div>
-                  <Money c={st.balance} />
+      <div className="pagehead">
+        {page && !wide ? (
+          <div className="subhead"><button className="backbtn" onClick={back} aria-label="Zurück zu Mehr">‹</button><h1>{title}</h1></div>
+        ) : <div><h1>Mehr</h1><div className="sub">Verwalten und einstellen</div></div>}
+      </div>
+      <div className="moregrid">
+        {(wide || !page) && (
+          <nav className="stack" aria-label="Bereiche">
+            {MENU.map((g) => (
+              <div key={g.head}>
+                <div className="grouphead">{g.head}</div>
+                <div className="card flush menu">
+                  {g.items.map(([id, icon, name, sub]) => (
+                    <button key={id} className={`menurow ${wide && shown === id ? 'on' : ''}`} aria-current={wide && shown === id ? 'page' : undefined} onClick={() => open(id)}>
+                      <span className="cico sm" style={{ background: 'var(--surface-2)' }} aria-hidden="true">{icon}</span>
+                      <span className="grow"><span className="title">{name}</span><span className="sub">{sub}</span></span>
+                      <span aria-hidden="true" className="muted">›</span>
+                    </button>
+                  ))}
+                  {g.head === 'App' && (
+                    <button className="menurow" onClick={startTour}>
+                      <span className="cico sm" style={{ background: 'var(--surface-2)' }} aria-hidden="true">👋</span>
+                      <span className="grow"><span className="title">Einführung ansehen</span><span className="sub">In einer Minute erklärt</span></span>
+                      <span aria-hidden="true" className="muted">›</span>
+                    </button>
+                  )}
                 </div>
-              );
-            })}
-            {d.pots.some((p) => p.archived) && (
-              <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setShowArchived(!showArchived)}>
-                {showArchived ? 'Beendete Töpfe ausblenden' : `Beendete Töpfe zeigen (${d.pots.filter((p) => p.archived).length})`}
-              </button>
-            )}
-            <p className="small muted" style={{ margin: '8px 0 0' }}>Antippen zum Bearbeiten, Beenden oder Löschen. Töpfe liegen auf dem Tagesgeld, zusätzlich zum Notgroschen; die Monatsrate erscheint automatisch bei den Fixkosten.</p>
-          </div>
-          <div className="card">
-            <h2>Konten</h2>
-            {d.accounts.map((a) => (
-              <div className="row click" key={a.id} {...pressable(() => setAcc(a))}>
-                <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{a.kind === 'giro' ? '🏦' : a.kind === 'tagesgeld' ? '💶' : a.kind === 'depot' ? '📈' : '👛'}</span>
-                <div className="grow"><div className="title">{a.name}</div><div className="sub">{a.isBudget ? 'Haushaltskonto' : a.floor ? `Notgroschen ${euroShort(a.floor)}` : ''}</div></div>
               </div>
             ))}
-          </div>
-          <div className="card">
-            <h2>Läden <button className="btn sm primary" onClick={() => setMerch('new')}>+ Neu</button></h2>
-            <p className="small muted" style={{ marginTop: 0 }}>Enthält ein Text das Stichwort, wird die Kategorie automatisch gesetzt.</p>
-            {d.merchants.map((m) => (
-              <div className="row click" key={m.id} {...pressable(() => setMerch(m))}>
-                <div className="grow"><div className="title">{m.label} {m.quick ? '⭐' : ''}</div><div className="sub">„{m.pattern}“ → {catLabel(d, m.categoryId)}</div></div>
-              </div>
-            ))}
-          </div>
-        </div>
+            <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.11{saveTime ? <><br />Speichern: zuletzt {saveTime.last} ms, höchstens {saveTime.max} ms</> : ''}</p>
+          </nav>
+        )}
         <div className="stack">
-          <div className="card">
-            <h2>Kategorien <button className="btn sm primary" onClick={() => setCat({ group: catGroup })}>+ Neu</button></h2>
-            <div className="seg" style={{ marginBottom: 8 }}>
-              {GROUPS.map(([g, l]) => <button key={g} className={catGroup === g ? 'on' : ''} onClick={() => setCatGroup(g)}>{l}</button>)}
+          {wide && <h2 className="pagetitle">{title}</h2>}
+          {/* bleibt geladen, damit begonnene Schritte (z. B. Tresor einrichten) beim Zurückgehen nicht verloren gehen */}
+          <div hidden={shown !== 'sync'}><SyncCard d={d} toast={toast} /></div>
+          {shown === 'cats' && (
+            <div className="card">
+              <h2>{GROUPS.find(([g]) => g === catGroup)![1]} <button className="btn sm primary" onClick={() => setCat({ group: catGroup })}>+ Neu</button></h2>
+              <div className="seg" style={{ marginBottom: 8 }}>
+                {GROUPS.map(([g, l]) => <button key={g} className={catGroup === g ? 'on' : ''} onClick={() => setCatGroup(g)}>{l}</button>)}
+              </div>
+              {catGroup === 'expense' && needsUpgrade && <CategoryUpgradeCard d={d} toast={toast} />}
+              <p className="small muted" style={{ margin: '0 0 4px' }}>Antippen zum Ändern, Ausblenden oder Löschen.</p>
+              {mains.filter((c) => !c.archived).map((c) => {
+                const subs = d.categories.filter((x) => x.parentId === c.id);
+                const open = openCat === c.id;
+                return (
+                  <div key={c.id}>
+                    <div className="row catrow">
+                      <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
+                      <div className="grow click" {...pressable(() => setCat(c))}><div className="title">{c.name}</div>{c.hint && <div className="sub">{c.hint}</div>}</div>
+                      {catGroup === 'expense' && (
+                        <button className="btn sm" aria-expanded={open} aria-label={`Unterkategorien von ${c.name}`} onClick={() => setOpenCat(open ? null : c.id)}>{subs.length || '+'} {open ? '▴' : '▾'}</button>
+                      )}
+                    </div>
+                    {open && (
+                      <div className="chips subcats">
+                        {subs.map((x) => <button key={x.id} className="chip" style={{ opacity: x.archived ? 0.5 : 1 }} onClick={() => setCat(x)}>{x.name}{x.archived ? ' (ausgeblendet)' : ''}</button>)}
+                        <button className="chip more" onClick={() => setCat({ group: c.group, parentId: c.id })}>+ Unterkategorie</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {mains.some((c) => c.archived) && (
+                <details className="hiddencats">
+                  <summary>Ausgeblendet ({mains.filter((c) => c.archived).length})</summary>
+                  {mains.filter((c) => c.archived).map((c) => (
+                    <div className="row" key={c.id}>
+                      <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
+                      <div className="grow"><div className="title">{c.name}</div>{c.hint && <div className="sub">{c.hint}</div>}</div>
+                      <button className="btn sm" onClick={async () => { await A.saveCategory({ ...c, archived: 0 }); toast(`${c.name} eingeblendet`); }}>Einblenden</button>
+                    </div>
+                  ))}
+                </details>
+              )}
             </div>
-            {catGroup === 'expense' && !hasCategoryV2([...d.catById.values()]) && <CategoryUpgradeCard d={d} toast={toast} />}
-            {mains.filter((c) => !c.archived).map((c) => (
-              <div key={c.id}>
-                <div className="row click" {...pressable(() => setCat(c))} style={{ opacity: c.archived ? 0.45 : 1 }}>
-                  <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
-                  <span className="grow title">{c.name}{c.archived ? ' (archiviert)' : ''}</span>
-                  {catGroup === 'expense' && <button className="btn sm" onClick={(e) => { e.stopPropagation(); setCat({ group: c.group, parentId: c.id }); }}>+ Unter</button>}
+          )}
+          {shown === 'shops' && (
+            <div className="card">
+              <h2>Kategorie je Laden <button className="btn sm primary" onClick={() => setMerch('new')}>+ Neu</button></h2>
+              <p className="small muted" style={{ marginTop: 0 }}>Hier legst du fest, welche Kategorie ein Laden bekommt. Läden ohne Eintrag funktionieren auch – die App merkt sich deine letzte Wahl.</p>
+              <input className="input" placeholder="Laden suchen …" aria-label="Laden suchen" value={shopQ} onChange={(e) => setShopQ(e.target.value)} />
+              {shopGroups.length === 0 && <div className="empty">Kein Laden gefunden.</div>}
+              {shopGroups.map(([name, list]) => (
+                <div key={name}>
+                  <div className="grouphead">{name}</div>
+                  {list.map((m) => (
+                    <div className="row click" key={m.id} {...pressable(() => setMerch(m))}>
+                      <div className="grow"><div className="title">{m.label}</div><div className="sub">{catLabel(d, m.categoryId)}</div></div>
+                      <span aria-hidden="true" className="muted">›</span>
+                    </div>
+                  ))}
                 </div>
-                {c.hint && <div className="small muted" style={{ padding: '0 0 6px 44px', marginTop: -4 }}>{c.hint}</div>}
-                {d.categories.filter((s) => s.parentId === c.id).map((s) => (
-                  <div className="row click" key={s.id} {...pressable(() => setCat(s))} style={{ paddingLeft: 44, opacity: s.archived ? 0.45 : 1 }}>
-                    <span className="grow small">{s.name}{s.archived ? ' (archiviert)' : ''}</span>
+              ))}
+            </div>
+          )}
+          {shown === 'pots' && (
+            <div className="card">
+              <h2>Deine Töpfe <button className="btn sm primary" onClick={() => setPot('new')}>+ Neu</button></h2>
+              {[...d.pots.filter((p) => !p.archived), ...(showArchived ? d.pots.filter((p) => p.archived) : [])].map((p) => {
+                const st = potStatus(p, d.txs);
+                const rate = p.monthlyRate ?? Math.round(p.yearlyAmount / 12);
+                return (
+                  <div className="row click" key={p.id} {...pressable(() => setPot(p))} style={{ opacity: p.archived ? 0.5 : 1 }}>
+                    <span className="cico sm" style={{ background: 'var(--surface-2)' }}>🫙</span>
+                    <div className="grow">
+                      <div className="title">{p.name}{p.archived ? ' (beendet)' : ''}</div>
+                      <div className="sub">{euroShort(rate)}/Monat · {euroShort(p.yearlyAmount)}/Jahr · fällig {p.dueMonths.map((m) => MONTH_SHORT[m - 1]).join(', ')}</div>
+                    </div>
+                    <Money c={st.balance} />
                   </div>
-                ))}
-            {mains.some((c) => c.archived) && (
-              <details className="hiddencats">
-                <summary>Ausgeblendet ({mains.filter((c) => c.archived).length}) – antippen zum Einblenden</summary>
-                {mains.filter((c) => c.archived).map((c) => (
-                  <div className="row" key={c.id}>
-                    <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{c.icon ?? '•'}</span>
-                    <div className="grow"><div className="title">{c.name}</div>{c.hint && <div className="sub">{c.hint}</div>}</div>
-                    <button className="btn sm" onClick={async () => { await A.saveCategory({ ...c, archived: 0 }); toast(`${c.name} eingeblendet`); }}>Einblenden</button>
-                  </div>
-                ))}
-              </details>
-            )}
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <h2>Einstellungen</h2>
-            <button className="btn" style={{ marginBottom: 14 }} onClick={startTour}>Einführung ansehen</button>
-            <Field label="Darstellung">
-              <div className="seg">
-                {[['system', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, l]) => (
-                  <button key={v} className={theme === v ? 'on' : ''} onClick={() => A.setSetting('theme', v)}>{l}</button>
-                ))}
-              </div>
-            </Field>
-            <Field label="Einnahmen ab diesem Tag zählen für den Folgemonat">
-              <select className="input" value={shift} onChange={(e) => A.setSetting('incomeShiftDay', Number(e.target.value))}>
-                <option value={0}>nie (immer Eingangsmonat)</option>
-                {[20, 22, 24, 25, 26, 27, 28].map((n) => <option key={n} value={n}>ab dem {n}.</option>)}
-              </select>
-            </Field>
-          </div>
-          <div className="card">
-            <h2>Excel-Import</h2>
-            <p className="small muted" style={{ marginTop: 0 }}>Übernimmt ein Jahr aus deiner Excel-Haushaltsbuch-Vorlage. Du siehst vorher einen Prüfbericht gegen die Excel-Summen. Die Datei wird nur gelesen.</p>
-            {imports.map((l) => (
-              <div className="row" key={l.year}>
-                <span className="cico sm" style={{ background: 'var(--surface-2)' }}>📊</span>
-                <div className="grow"><div className="title">{l.year}</div><div className="sub">{l.count} Buchungen · {l.mode === 'sums' ? 'Monatssummen' : 'Einzelkäufe'} · {new Date(l.at).toLocaleDateString('de-DE')}</div></div>
-                <ConfirmButton className="btn sm danger" label="Entfernen" confirmLabel="Sicher? Tippen" onConfirm={async () => toast(`${await removeImport(l.year)} Buchungen aus ${l.year} entfernt`)} />
-              </div>
-            ))}
-            <label className="btn primary block" style={{ textAlign: 'center', marginTop: 8 }}>
-              Excel-Datei auswählen (.xlsx)
-              <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) setImportFile(f); e.target.value = ''; }} />
-            </label>
-          </div>
-          <div className="card">
-            <h2>Datensicherung als Datei</h2>
-            <p className="small muted" style={{ marginTop: 0 }}>
-              {d.settings['sync:vault']
-                ? 'Zusätzlich zur Synchronisation kannst du jederzeit eine Sicherungsdatei herunterladen. Achtung: Die Datei ist nicht verschlüsselt – sicher aufbewahren.'
-                : <>Ohne Synchronisation liegen deine Daten <strong>nur auf diesem Gerät</strong>. Bitte regelmäßig eine Sicherung herunterladen (die Datei ist nicht verschlüsselt).</>}
-              {lastBackup && <><br />Letzte Sicherung: {new Date(lastBackup).toLocaleString('de-DE')}</>}
-            </p>
-            <div className="flex">
-              <button className="btn primary grow" onClick={download}>Sicherung herunterladen</button>
-              <label className="btn grow" style={{ textAlign: 'center' }}>
-                Wiederherstellen
-                <input type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
+                );
+              })}
+              {d.pots.some((p) => p.archived) && (
+                <button className="btn sm" style={{ marginTop: 8 }} onClick={() => setShowArchived(!showArchived)}>
+                  {showArchived ? 'Beendete Töpfe ausblenden' : `Beendete Töpfe zeigen (${d.pots.filter((p) => p.archived).length})`}
+                </button>
+              )}
+              <p className="small muted" style={{ margin: '8px 0 0' }}>Antippen zum Bearbeiten, Beenden oder Löschen. Töpfe liegen auf dem Tagesgeld, zusätzlich zum Notgroschen; die Monatsrate erscheint automatisch bei den Fixkosten.</p>
+            </div>
+          )}
+          {shown === 'accounts' && (
+            <div className="card">
+              {d.accounts.map((a) => (
+                <div className="row click" key={a.id} {...pressable(() => setAcc(a))}>
+                  <span className="cico sm" style={{ background: 'var(--surface-2)' }}>{a.kind === 'giro' ? '🏦' : a.kind === 'tagesgeld' ? '💶' : a.kind === 'depot' ? '📈' : '👛'}</span>
+                  <div className="grow"><div className="title">{a.name}</div><div className="sub">{a.isBudget ? 'Haushaltskonto' : a.floor ? `Notgroschen ${euroShort(a.floor)}` : ''}</div></div>
+                </div>
+              ))}
+            </div>
+          )}
+          {shown === 'settings' && (
+            <div className="card">
+              <Field label="Darstellung">
+                <div className="seg">
+                  {[['system', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, l]) => (
+                    <button key={v} className={theme === v ? 'on' : ''} onClick={() => A.setSetting('theme', v)}>{l}</button>
+                  ))}
+                </div>
+              </Field>
+              <Field label="Einnahmen ab diesem Tag zählen für den Folgemonat">
+                <select className="input" value={shift} onChange={(e) => A.setSetting('incomeShiftDay', Number(e.target.value))}>
+                  <option value={0}>nie (immer Eingangsmonat)</option>
+                  {[20, 22, 24, 25, 26, 27, 28].map((n) => <option key={n} value={n}>ab dem {n}.</option>)}
+                </select>
+              </Field>
+            </div>
+          )}
+          {shown === 'excel' && (
+            <div className="card">
+              <p className="small muted" style={{ marginTop: 0 }}>Übernimmt ein Jahr aus deiner Excel-Haushaltsbuch-Vorlage. Du siehst vorher einen Prüfbericht gegen die Excel-Summen. Die Datei wird nur gelesen.</p>
+              {imports.map((l) => (
+                <div className="row" key={l.year}>
+                  <span className="cico sm" style={{ background: 'var(--surface-2)' }}>📊</span>
+                  <div className="grow"><div className="title">{l.year}</div><div className="sub">{l.count} Buchungen · {l.mode === 'sums' ? 'Monatssummen' : 'Einzelkäufe'} · {new Date(l.at).toLocaleDateString('de-DE')}</div></div>
+                  <ConfirmButton className="btn sm danger" label="Entfernen" confirmLabel="Sicher? Tippen" onConfirm={async () => toast(`${await removeImport(l.year)} Buchungen aus ${l.year} entfernt`)} />
+                </div>
+              ))}
+              <label className="btn primary block" style={{ textAlign: 'center', marginTop: 8 }}>
+                Excel-Datei auswählen (.xlsx)
+                <input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) setImportFile(f); e.target.value = ''; }} />
               </label>
             </div>
-            <label className="btn block" style={{ textAlign: 'center', marginTop: 10 }}>
-              Startdaten hinzufügen (private Datei)
-              <input type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && addFile(e.target.files[0])} />
-            </label>
-            <p className="small muted" style={{ margin: '6px 0 0' }}>Fügt z. B. deine Fixkosten und Töpfe aus <code>privat/startdaten.json</code> hinzu, ohne vorhandene Daten zu löschen.</p>
-            {preBackup && (
-              <div className="small muted" style={{ marginTop: 10 }}>
-                Automatische Sicherung vor dem letzten Import: {new Date(preBackup.at).toLocaleString('de-DE')}{' '}
-                <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Import', text: preBackup.json })}>Wiederherstellen …</button>
+          )}
+          {shown === 'backup' && (
+            <div className="card">
+              <p className="small muted" style={{ marginTop: 0 }}>
+                {d.settings['sync:vault']
+                  ? 'Zusätzlich zur Synchronisation kannst du jederzeit eine Sicherungsdatei herunterladen. Achtung: Die Datei ist nicht verschlüsselt – sicher aufbewahren.'
+                  : <>Ohne Synchronisation liegen deine Daten <strong>nur auf diesem Gerät</strong>. Bitte regelmäßig eine Sicherung herunterladen (die Datei ist nicht verschlüsselt).</>}
+                {lastBackup && <><br />Letzte Sicherung: {new Date(lastBackup).toLocaleString('de-DE')}</>}
+              </p>
+              <div className="flex">
+                <button className="btn primary grow" onClick={download}>Sicherung herunterladen</button>
+                <label className="btn grow" style={{ textAlign: 'center' }}>
+                  Wiederherstellen
+                  <input type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && restore(e.target.files[0])} />
+                </label>
               </div>
-            )}
-            {catBackup && (
-              <div className="small muted" style={{ marginTop: 10 }}>
-                Automatische Sicherung vor der Kategorien-Umstellung: {new Date(catBackup.at).toLocaleString('de-DE')}{' '}
-                <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Kategorien-Umstellung', text: catBackup.json })}>Wiederherstellen …</button>
-              </div>
-            )}
-            {pending && (
-              <div className="note" style={{ marginTop: 10 }}>
-                „{pending.name}“ ersetzt <strong>alle aktuellen Daten</strong>. Tipp: vorher selbst eine Sicherung herunterladen.
-                <div className="flex" style={{ marginTop: 8 }}>
-                  <button className="btn danger" onClick={doRestore}>Ersetzen</button>
-                  <button className="btn" onClick={() => setPending(null)}>Abbrechen</button>
+              <label className="btn block" style={{ textAlign: 'center', marginTop: 10 }}>
+                Startdaten hinzufügen (private Datei)
+                <input type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && addFile(e.target.files[0])} />
+              </label>
+              <p className="small muted" style={{ margin: '6px 0 0' }}>Fügt z. B. deine Fixkosten und Töpfe aus <code>privat/startdaten.json</code> hinzu, ohne vorhandene Daten zu löschen.</p>
+              {preBackup && (
+                <div className="small muted" style={{ marginTop: 10 }}>
+                  Automatische Sicherung vor dem letzten Import: {new Date(preBackup.at).toLocaleString('de-DE')}{' '}
+                  <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Import', text: preBackup.json })}>Wiederherstellen …</button>
                 </div>
-              </div>
-            )}
-          </div>
-          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.10{saveTime ? ` · Speichern: zuletzt ${saveTime.last} ms, höchstens ${saveTime.max} ms` : ''}</p>
+              )}
+              {catBackup && (
+                <div className="small muted" style={{ marginTop: 10 }}>
+                  Automatische Sicherung vor der Kategorien-Umstellung: {new Date(catBackup.at).toLocaleString('de-DE')}{' '}
+                  <button className="btn sm" onClick={() => setPending({ name: 'Sicherung vor Kategorien-Umstellung', text: catBackup.json })}>Wiederherstellen …</button>
+                </div>
+              )}
+              {pending && (
+                <div className="note" style={{ marginTop: 10 }}>
+                  „{pending.name}“ ersetzt <strong>alle aktuellen Daten</strong>. Tipp: vorher selbst eine Sicherung herunterladen.
+                  <div className="flex" style={{ marginTop: 8 }}>
+                    <button className="btn danger" onClick={doRestore}>Ersetzen</button>
+                    <button className="btn" onClick={() => setPending(null)}>Abbrechen</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -323,10 +456,10 @@ function MerchantSheet({ d, m, onClose }: { d: AppData; m?: MerchantRule; onClos
   };
   return (
     <Sheet title={m ? 'Laden bearbeiten' : 'Neuer Laden'} onClose={onClose}>
-      <Field label="Name (Schnellwahl)"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="z. B. Kaufland" /></Field>
+      <Field label="Name"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="z. B. Kaufland" /></Field>
       <Field label="Stichwort im Text (optional)"><input className="input" value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder={label.toLowerCase()} /></Field>
       <Field label="Kategorie"><CategoryPicker d={d} group="expense" value={cat} onChange={setCat} /></Field>
-      <label className="flex" style={{ marginBottom: 12 }}><input type="checkbox" checked={quick} onChange={(e) => setQuick(e.target.checked)} /> Als Schnellwahl beim Einkauf anzeigen</label>
+      <label className="flex" style={{ marginBottom: 12 }}><input type="checkbox" checked={quick} onChange={(e) => setQuick(e.target.checked)} /> In der Läden-Leiste anbieten, auch wenn ich dort noch nie war</label>
       <button className="btn primary block" onClick={save} disabled={!label.trim()}>Speichern</button>
       {m && <button className="btn danger block" style={{ marginTop: 8 }} onClick={async () => { await db.merchants.put(await stamp({ ...m, deleted: 1 as const })); onClose(); }}>Löschen</button>}
     </Sheet>

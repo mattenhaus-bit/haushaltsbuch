@@ -1,46 +1,75 @@
 /**
- * Einführung für neue Nutzer: Schritt für Schritt mit Hinweis-Blasen an den echten Knöpfen.
- * Der Nutzer legt dabei selbst eine Beispielbuchung an; sie wird am Ende, bei Abbruch oder – wenn die App
- * mittendrin geschlossen wurde – beim nächsten Start wieder gelöscht (siehe beginTour/endTour/clearAbandonedTours).
- * Ziele werden über data-tour="…" gefunden.
+ * Einführung für neue Nutzer: Schritt für Schritt an den echten Knöpfen und Feldern.
+ * Drei Teile: Einnahme eintragen, Ausgabe eintragen, beide Beispiele unter „Buchungen“ selbst wieder löschen.
+ * Was davon übrig bleibt (Abbruch, App geschlossen), löscht die App (siehe beginTour/endTour/clearAbandonedTours).
+ *
+ * Der Rahmen ist ein Stil am Ziel selbst (Attribut data-tour-on), und der Hinweis steht im Seitenfluss direkt
+ * darunter. Dadurch kann beim Scrollen oder bei geöffneter Handy-Tastatur nichts verrutschen oder Felder
+ * verdecken. Nur Hinweise zur Navigationsleiste schweben, dort ist keine Tastatur im Spiel.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { db } from '../db/schema';
 import * as A from '../db/actions';
+import type { AppData } from '../data';
+import { monthLabel, type Month } from '../lib/dates';
 import { parseEuro } from '../lib/money';
 
+type Kind = 'income' | 'expense';
+interface Ctx { has: (k: Kind) => boolean }
 interface Step {
+  id: string;
+  part?: string;
   /** data-tour-Ziel; ohne Ziel: Hinweis in der Mitte */
   target?: string;
   title: string;
-  text: string;
+  text: string | ((month?: Month) => string);
   /** Schritt endet von selbst, sobald das erfüllt ist (für Knöpfe) */
-  until?: () => boolean;
+  until?: (c: Ctx) => boolean;
   /** Eingabefeld: „Weiter“ geht erst, wenn das erfüllt ist – der Nutzer tippt in Ruhe zu Ende */
   need?: () => boolean;
   needText?: string;
-  /** Schritt gehört zur geöffneten Eingabe; ist sie zu, geht es zurück zum ＋ */
-  inSheet?: boolean;
+  /** Voraussetzung; ist sie nicht (mehr) erfüllt, geht es zum Schritt `back` */
+  when?: (c: Ctx) => boolean;
+  back?: string;
 }
 
 const q = (sel: string) => document.querySelector<HTMLElement>(sel);
 const val = (sel: string) => (q(sel) as HTMLInputElement | null)?.value ?? '';
-const sheetOpen = () => !!q('[role=dialog] [data-tour=amount]');
-const ADD = 1;
+const form = (k: Kind) => !!q(`[role=dialog] form[data-form=${k}]`);
+const hasAmount = () => (parseEuro(val('[data-tour=amount] input')) ?? 0) > 0;
+const deleting = () => !!q('[role=dialog] [data-tour=delete]');
+
+const P1 = 'Teil 1 von 3 · Einnahme', P2 = 'Teil 2 von 3 · Ausgabe', P3 = 'Teil 3 von 3 · Löschen';
+const inIncome = { part: P1, when: () => form('income'), back: 'in-add' };
+const inExpense = { part: P2, when: () => form('expense'), back: 'ex-add' };
 
 const STEPS: Step[] = [
-  { title: 'Willkommen im Haushaltsbuch', text: 'In etwa einer Minute zeige ich dir, wie du eine Ausgabe einträgst. Dazu legst du eine Beispielbuchung an – sie wird am Ende wieder gelöscht.' },
-  { target: 'add', title: 'Alles beginnt mit ＋', text: 'Hier trägst du jede Ausgabe und jede Einnahme ein. Tippe jetzt auf ＋.', until: sheetOpen },
-  { target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 3,80.', need: () => (parseEuro(val('[data-tour=amount] input')) ?? 0) > 0, needText: 'Erst einen Betrag eintippen', inSheet: true },
-  { target: 'what', title: 'Wofür?', text: 'Schreib, was du gekauft hast, zum Beispiel „Brötchen“.', need: () => val('#exp-text').trim().length > 0, needText: 'Erst etwas eintippen', inSheet: true },
-  { target: 'where', title: 'Wo?', text: 'Den Laden kannst du dazuschreiben oder antippen. Du darfst das Feld auch leer lassen.', inSheet: true },
-  { target: 'category', title: 'Kategorie', text: 'Die erkennt die App meist selbst. Passt sie nicht, kannst du sie hier ändern.', inSheet: true },
-  { target: 'split', title: 'Gemischter Kassenbon?', text: 'Waren auf einem Bon zum Beispiel Lebensmittel und Klopapier, trägst du das hier getrennt ein. Für das Beispiel brauchst du es nicht.', inSheet: true },
-  { target: 'save', title: 'Speichern', text: 'Tippe einmal auf „Speichern“.', until: () => !sheetOpen() },
-  { target: 'nav-tx', title: 'Alles wiederfinden', text: 'Unter „Buchungen“ steht alles, was du eingetragen hast. Tippe einen Eintrag an, um ihn zu ändern oder zu löschen.' },
-  { title: 'Fertig!', text: 'Deine Beispielbuchung ist wieder gelöscht. Unter „Mehr“ kannst du diese Einführung jederzeit wiederholen.' }
+  { id: 'start', title: 'Willkommen im Haushaltsbuch', text: 'In etwa zwei Minuten trägst du eine Einnahme und eine Ausgabe ein und löschst sie wieder. Danach kannst du alles Wichtige.' },
+
+  { id: 'in-add', part: P1, target: 'add', title: 'Alles beginnt mit ＋', text: 'Hier trägst du alles ein. Tippe auf ＋.', until: () => form('expense') || form('income') },
+  { id: 'in-tab', part: P1, target: 'tab-income', title: 'Zuerst das Geld, das reinkommt', text: 'Tippe auf „Einnahme“.', until: () => form('income'), when: () => form('expense') || form('income'), back: 'in-add' },
+  { id: 'in-amount', ...inIncome, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 1234.', need: hasAmount, needText: 'Erst einen Betrag eintippen' },
+  { id: 'in-save', ...inIncome, target: 'save', title: 'Speichern', text: 'Als Art ist „Arbeitseinkommen“ schon gewählt. Tippe auf „Speichern“.', until: (c) => c.has('income') },
+
+  { id: 'ex-add', part: P2, target: 'add', title: 'Jetzt eine Ausgabe', text: 'Tippe wieder auf ＋.', until: () => form('expense') },
+  { id: 'ex-amount', ...inExpense, target: 'amount', title: 'Wie viel?', text: 'Tippe einen Betrag ein, zum Beispiel 3,80.', need: hasAmount, needText: 'Erst einen Betrag eintippen' },
+  { id: 'ex-what', ...inExpense, target: 'what', title: 'Wofür?', text: 'Schreib, was du gekauft hast, zum Beispiel „Brötchen“.', need: () => val('#exp-text').trim().length > 0, needText: 'Erst etwas eintippen' },
+  { id: 'ex-where', ...inExpense, target: 'where', title: 'Wo? Nur wenn du magst', text: 'Tippe einen Laden an oder schreib ihn dazu. Du kannst das Feld auch leer lassen.' },
+  { id: 'ex-cat', ...inExpense, target: 'category', title: 'Kategorie', text: 'Die erkennt die App meist selbst. Passt sie nicht, kannst du sie hier ändern.' },
+  { id: 'ex-split', ...inExpense, target: 'split', title: 'Aufteilen? Kein Muss', text: 'Ein Einkauf darf einfach komplett unter einer Kategorie stehen. Nur wer es genauer wissen will, trennt hier zum Beispiel Lebensmittel und Klopapier.' },
+  { id: 'ex-save', ...inExpense, target: 'save', title: 'Speichern', text: 'Tippe auf „Speichern“.', until: (c) => c.has('expense') },
+
+  { id: 'list', part: P3, target: 'nav-tx', title: 'Alles wiederfinden', text: 'Unter „Buchungen“ steht alles, was du eingetragen hast. Tippe darauf.', until: () => !!q('[data-screen=tx]') },
+  { id: 'del-ex', part: P3, target: 'ex-expense', title: 'Deine Ausgabe', text: 'Tippe sie an. So kannst du jeden Eintrag ändern oder löschen.', until: (c) => deleting() || !c.has('expense'), when: () => !!q('[data-screen=tx]'), back: 'list' },
+  { id: 'del-ex2', part: P3, target: 'delete', title: 'Löschen', text: 'Das war nur ein Beispiel. Tippe auf „Löschen“.', until: (c) => !c.has('expense'), when: deleting, back: 'del-ex' },
+  { id: 'del-in', part: P3, target: 'ex-income', title: 'Deine Einnahme', text: (m) => `Tippe auch sie an.${m ? ` Sie steht im ${monthLabel(m)}, weil Einnahmen am Monatsende für den nächsten Monat zählen.` : ''}`, until: (c) => deleting() || !c.has('income'), when: () => !!q('[data-screen=tx]'), back: 'list' },
+  { id: 'del-in2', part: P3, target: 'delete', title: 'Löschen', text: 'Tippe auf „Löschen“.', until: (c) => !c.has('income'), when: deleting, back: 'del-in' },
+
+  { id: 'end', title: 'Herzlichen Glückwunsch!', text: 'Du kannst jetzt alles, was du für dein Haushaltsbuch brauchst. Der Anfang ist gemacht – ab heute weißt du, wo dein Geld bleibt. Die Beispiele sind gelöscht, unter „Mehr“ kannst du die Einführung wiederholen.' }
 ];
 const LAST = STEPS.length - 1;
+const at = (id: string) => STEPS.findIndex((s) => s.id === id);
 
 /** Beim ersten Start anbieten? Nur für neue Nutzer ohne Buchungen. */
 export async function shouldOfferTour(): Promise<boolean> {
@@ -49,70 +78,129 @@ export async function shouldOfferTour(): Promise<boolean> {
   return (await db.transactions.filter((t) => !t.deleted).count()) === 0;
 }
 
-interface Rect { x: number; y: number; w: number; h: number }
+/** Konfetti zum Abschluss: fliegt einmal aus der Mitte und verschwindet (nur Schmuck, für Vorleseprogramme unsichtbar) */
+const COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#4a3aa7'];
+function Confetti() {
+  return (
+    <div className="confetti" aria-hidden="true">
+      {Array.from({ length: 44 }, (_, k) => {
+        const angle = (k / 44) * 2 * Math.PI, far = 90 + ((k * 53) % 110);
+        return <i key={k} style={{
+          background: COLORS[k % COLORS.length], animationDelay: `${(k % 5) * 35}ms`,
+          '--x': `${Math.round(Math.cos(angle) * far)}px`, '--y': `${Math.round(Math.sin(angle) * far * 1.3 - 70)}px`, '--r': `${(k * 97) % 720 - 360}deg`
+        } as React.CSSProperties} />;
+      })}
+    </div>
+  );
+}
 
-export function Tour({ onEnd, onRun, goHome }: { onEnd: () => void; onRun: (run: string) => void; goHome: () => void }) {
+export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
+  d: AppData; month: Month; setMonth: (m: Month) => void; onEnd: () => void; onRun: (run: string) => void; goHome: () => void;
+}) {
   const [i, setI] = useState(0);
-  const [rect, setRect] = useState<Rect | null>(null);
-  const [view, setView] = useState({ top: 0, bottom: window.innerHeight });
   const [ready, setReady] = useState(true);
-  const [bubbleH, setBubbleH] = useState(190);
-  const bubble = useRef<HTMLDivElement>(null);
+  const [float, setFloat] = useState<React.CSSProperties | null>(null); // Lage des Hinweises zur Navigationsleiste
+  const [run, setRun] = useState<string | null>(null);
+  const [host] = useState(() => Object.assign(document.createElement('div'), { className: 'tourhost' }));
   const missing = useRef(0);
-  const run = useRef<string | null>(null);
   const step = STEPS[i];
+  const inline = !!step.target && !float;
+
+  const mine = (k: Kind) => d.txs.find((t) => !!run && t.example === run && t.kind === k);
+  const ctx = useRef<Ctx>({ has: () => false });
+  ctx.current = { has: (k) => !!mine(k) };
+  // Einnahmen am Monatsende zählen für den Folgemonat – dann dorthin blättern
+  const incomeMonth = step.id === 'del-in' ? mine('income')?.month : undefined;
+  const [shifted, setShifted] = useState<Month>();
+  useEffect(() => { if (incomeMonth && incomeMonth !== month) { setShifted(incomeMonth); setMonth(incomeMonth); } }, [incomeMonth, month, setMonth]);
 
   useEffect(() => { goHome(); }, [goHome]);
+  useEffect(() => () => {
+    host.remove();
+    delete document.documentElement.dataset.touring;
+    document.querySelectorAll('[data-tour-on]').forEach((x) => x.removeAttribute('data-tour-on'));
+  }, [host]);
 
-  // Ziel verfolgen (Layout, Tastatur, Scrollen) und Bedingungen prüfen
+  // Ziel markieren, Hinweis darunter einhängen, Bedingungen prüfen
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    let placed: HTMLElement | null = null;
     missing.current = 0;
+    document.documentElement.dataset.touring = step.target ? 'on' : 'center';
     const tick = () => {
-      const vv = window.visualViewport;
-      const top = vv?.offsetTop ?? 0, bottom = top + (vv?.height ?? window.innerHeight);
-      setView((p) => (p.top === top && p.bottom === bottom ? p : { top, bottom }));
-      if (bubble.current) setBubbleH(bubble.current.offsetHeight);
-      const r = step.target ? q(`[data-tour="${step.target}"]`)?.getBoundingClientRect() : undefined;
-      setRect((p) => (!r ? null : p && p.x === r.left && p.y === r.top && p.w === r.width && p.h === r.height ? p : { x: r.left, y: r.top, w: r.width, h: r.height }));
+      if (step.until?.(ctx.current)) { setI((n) => Math.min(n + 1, LAST)); return; }
+      if (step.when && !step.when(ctx.current)) {
+        if (++missing.current > 4) { setI(at(step.back!)); return; }
+      } else missing.current = 0;
       setReady(step.need ? step.need() : true);
-      if (step.inSheet && !sheetOpen() && ++missing.current > 4) { setI(ADD); return; }
-      if (step.until?.()) { setI((n) => Math.min(n + 1, LAST)); return; }
+      const el = step.target ? q(`[data-tour="${step.target}"]`) : null;
+      document.querySelectorAll('[data-tour-on]').forEach((x) => { if (x !== el) x.removeAttribute('data-tour-on'); });
+      const nav = !!el?.closest('.nav');
+      if (el) {
+        el.setAttribute('data-tour-on', '');
+        if (nav) {
+          const r = el.getBoundingClientRect();
+          const side = r.left < 232 && window.innerWidth >= 900; // PC: Leiste links, sonst unten
+          const next = side ? { left: 248, top: Math.max(12, r.top - 8) } : { bottom: window.innerHeight - r.top + 16 };
+          setFloat((p) => (p && JSON.stringify(p) === JSON.stringify(next) ? p : next));
+        } else setFloat(null);
+      } else setFloat(null);
+      const anchor = el?.closest<HTMLElement>('.seg') ?? el; // unter die ganze Umschaltleiste, nicht hinein
+      const parent = nav || !step.target ? document.body : anchor?.parentElement;
+      if (!parent) host.remove();
+      else if (parent === document.body) { if (host.parentElement !== document.body) document.body.append(host); }
+      else if (anchor!.nextElementSibling !== host) anchor!.after(host);
+      if (el && !nav && placed !== el) {
+        // neues Ziel: Feld nach oben holen (Platz für Hinweis und Tastatur) und gleich fokussieren – noch
+        // innerhalb des Antippens, sonst öffnet das iPhone die Tastatur nicht
+        placed = el;
+        if (step.need) el.querySelector('input')?.focus({ preventScroll: true });
+        else if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+        el.scrollIntoView({ block: 'start' });
+      }
       timer = setTimeout(tick, 120);
     };
     tick();
     return () => clearTimeout(timer);
-  }, [step]);
+  }, [step, host]);
 
-  // Ziel in den sichtbaren Bereich holen; Eingabefeld bzw. „Weiter“ fokussieren
+  // Nur Ziel und Hinweis sind bedienbar
   useEffect(() => {
-    const t = setTimeout(() => {
-      const el = step.target ? q(`[data-tour="${step.target}"]`) : null;
-      el?.scrollIntoView({ block: 'center' });
-      if (step.need) el?.querySelector('input')?.focus({ preventScroll: true });
-      else if (step.until) (el as HTMLElement | null)?.focus({ preventScroll: true });
-      else bubble.current?.querySelector<HTMLElement>('.primary')?.focus({ preventScroll: true });
-    }, 60);
-    return () => clearTimeout(t);
-  }, [step]);
+    const block = (e: Event) => {
+      const t = e.target as Element | null;
+      if (t?.closest?.('[data-tour-on], .tourhost, .updatebar')) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    document.addEventListener('mousedown', block, true);
+    document.addEventListener('click', block, true);
+    return () => { document.removeEventListener('mousedown', block, true); document.removeEventListener('click', block, true); };
+  }, []);
 
   const finish = useCallback(async () => {
-    if (run.current) await A.endTour(run.current);
+    if (run) await A.endTour(run);
     await A.setSetting('tour:done', true);
+    goHome(); // zurück zum aktuellen Monat und den „Ersten Schritten“
     onEnd();
-  }, [onEnd]);
+  }, [run, onEnd, goHome]);
 
-  const next = useCallback(async () => {
-    if (i === LAST) return finish();
-    if (step.need && !step.need()) return;
-    if (i === 0 && !run.current) { run.current = await A.beginTour(); onRun(run.current); }
-    if (i === LAST - 1 && run.current) await A.endTour(run.current);
-    setI(i + 1);
-  }, [i, step, finish, onRun]);
+  // Von außen beendet (z. B. Daten in einem anderen Tab ersetzt): nicht im Kreis laufen, sondern aufhören
+  const seen = useRef(false);
+  const live = !!run && !!d.settings[`tour:run:${run}`];
+  useEffect(() => {
+    if (live) seen.current = true;
+    else if (seen.current && i < LAST) onEnd();
+  }, [live, i, onEnd]);
+
+  const begin = async () => {
+    if (!run) { const r = await A.beginTour(); setRun(r); onRun(r); }
+    setI(1);
+  };
+  const next = useCallback(() => { if (!step.need || step.need()) setI((n) => Math.min(n + 1, LAST)); }, [step]);
 
   // Eingabetaste (auch auf der Handy-Tastatur) = „Weiter“, solange ein Eingabefeld dran ist
   useEffect(() => {
-    if (!step.inSheet) return;
+    if (step.until || !step.target) return;
     const h = (e: KeyboardEvent) => {
       if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement)) return;
       e.preventDefault();
@@ -123,47 +211,34 @@ export function Tour({ onEnd, onRun, goHome }: { onEnd: () => void; onRun: (run:
     return () => window.removeEventListener('keydown', h, true);
   }, [step, next]);
 
-  const pad = 6;
-  const hole = rect && { x: rect.x - pad, y: rect.y - pad, w: rect.w + pad * 2, h: rect.h + pad * 2 };
-  // Blase unter das Ziel, sonst darüber, sonst an den unteren Rand des sichtbaren Bereichs (offene Tastatur)
-  const top = !hole ? view.top + (view.bottom - view.top - bubbleH) / 2
-    : hole.y + hole.h + 12 + bubbleH <= view.bottom ? hole.y + hole.h + 12
-      : hole.y - 12 - bubbleH >= view.top ? hole.y - 12 - bubbleH
-        : view.bottom - bubbleH - 8;
-
-  return (
-    <div className="tour" role="dialog" aria-label="Einführung">
-      {hole ? (
-        <>
-          <div className="tourdim" style={{ left: 0, top: 0, right: 0, height: Math.max(0, hole.y) }} />
-          <div className="tourdim" style={{ left: 0, top: hole.y + hole.h, right: 0, bottom: 0 }} />
-          <div className="tourdim" style={{ left: 0, top: hole.y, width: Math.max(0, hole.x), height: hole.h }} />
-          <div className="tourdim" style={{ left: hole.x + hole.w, top: hole.y, right: 0, height: hole.h }} />
-          <div className="tourring" style={{ left: hole.x, top: hole.y, width: hole.w, height: hole.h }} />
-        </>
-      ) : <div className="tourdim" style={{ inset: 0 }} />}
-      <div className="tourbubble" ref={bubble} style={{ top }}>
+  const keep = (e: React.MouseEvent) => e.preventDefault(); // „Weiter“ nimmt dem Feld nicht den Fokus: Tastatur bleibt ruhig
+  return createPortal(
+    <div className={step.target ? '' : 'tourdim'}>
+      <div className={`tourbubble ${inline ? 'inline' : float ? 'float' : 'center'} ${i === LAST ? 'party' : ''}`} style={float ?? undefined} role="group" aria-label="Einführung">
+        {i === LAST && <><Confetti /><div className="tourparty" aria-hidden="true">🎉</div></>}
         <div aria-live="polite">
-          <div className="tourstep">Schritt {i + 1} von {STEPS.length}</div>
+          {step.part && <div className="tourstep">{step.part}</div>}
           <b>{step.title}</b>
-          <p>{step.text}</p>
+          <p>{typeof step.text === 'string' ? step.text : step.text(shifted)}</p>
         </div>
+        {step.target && <div className="tourbar" aria-hidden="true"><i style={{ width: `${(i / LAST) * 100}%` }} /></div>}
         <div className="tourbtns">
           {i === 0 ? (
             <>
-              <button className="btn" onClick={finish}>Später</button>
-              <button className="btn primary" onClick={next}>Einführung starten</button>
+              <button type="button" className="btn" onClick={finish}>Später</button>
+              <button type="button" className="btn primary" onClick={begin}>Einführung starten</button>
             </>
           ) : i === LAST ? (
-            <button className="btn primary" onClick={finish}>Los geht’s</button>
+            <button type="button" className="btn primary" onClick={finish}>Los geht’s</button>
           ) : (
             <>
-              <button className="btn sm" onClick={finish}>Beenden</button>
-              {step.until ? null : ready ? <button className="btn primary sm" onClick={next}>Weiter</button> : <span className="small muted">{step.needText}</span>}
+              <button type="button" className="btn sm" onClick={finish}>Beenden</button>
+              {step.until ? null : ready ? <button type="button" className="btn primary sm" onMouseDown={keep} onClick={next}>Weiter</button> : <span className="small muted">{step.needText}</span>}
             </>
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    host
   );
 }

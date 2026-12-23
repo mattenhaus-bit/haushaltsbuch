@@ -4,13 +4,12 @@ import { euro } from '../lib/money';
 import { ConfirmButton, Field } from '../components/ui';
 import { signIn, signOut, preloadGoogle } from '../sync/auth';
 import { engine, syncNow, useSyncState } from '../sync/controller';
-import type { Conflict } from '../sync/engine';
+import type { Conflict, PendingKey } from '../sync/engine';
 import { AuthError } from '../sync/drive';
 
 type Step =
   | { kind: 'none' }
   | { kind: 'setup' }
-  | { kind: 'showKey'; key: string }
   | { kind: 'unlock'; pending: number }
   | { kind: 'password' };
 
@@ -64,9 +63,8 @@ export function SyncCard({ d, toast }: { d: AppData; toast: (m: string) => void 
   const setup = () => run(async () => {
     if (pw.length < 10) throw new Error('Bitte mindestens 10 Zeichen verwenden.');
     if (pw !== pw2) throw new Error('Die beiden Passwörter stimmen nicht überein.');
-    const key = await engine.setupVault(pw);
-    setPw(''); setPw2('');
-    setStep({ kind: 'showKey', key });
+    await engine.setupVault(pw); // Schlüssel liegt danach in den Einstellungen dieses Geräts und wird unten angezeigt
+    reset();
   });
 
   const [needLogin, setNeedLogin] = useState(false);
@@ -107,18 +105,20 @@ export function SyncCard({ d, toast }: { d: AppData; toast: (m: string) => void 
 
   // ---------- Ansichten ----------
 
-  if (step.kind === 'showKey') {
+  // hängt an den gespeicherten Einstellungen, nicht am Bildschirmzustand: bleibt bis zur Bestätigung
+  const pendingKey = connected ? (d.settings['sync:pendingKey'] as PendingKey | undefined) : undefined;
+  if (pendingKey) {
     return (
       <div className="card">
         <h2>Wiederherstellungsschlüssel</h2>
         <p className="small" style={{ marginTop: 0 }}>
-          Schreib diesen Schlüssel auf (Papier oder Passwort-Manager). Er ist der <strong>einzige Weg</strong> an deine Daten, falls du das Tresor-Passwort vergisst. Er wird nur dieses eine Mal angezeigt.
+          Schreib diesen Schlüssel auf (Papier oder Passwort-Manager). Er ist der <strong>einzige Weg</strong> an deine Daten, falls du das Tresor-Passwort vergisst. Er bleibt hier stehen, bis du bestätigst. Danach kann ihn niemand mehr anzeigen, auch die App nicht.
         </p>
-        <div className="input num" style={{ fontSize: 18, fontWeight: 700, letterSpacing: 1, textAlign: 'center', userSelect: 'all', wordBreak: 'break-all' }}>{step.key}</div>
+        <div className="input num" style={{ fontSize: 18, fontWeight: 700, letterSpacing: 1, textAlign: 'center', userSelect: 'all', wordBreak: 'break-all' }}>{pendingKey.key}</div>
         <label className="flex small" style={{ marginTop: 12 }}>
           <input type="checkbox" checked={noted} onChange={(e) => setNoted(e.target.checked)} /> Ich habe den Schlüssel sicher notiert.
         </label>
-        <button className="btn primary block" style={{ marginTop: 10 }} disabled={!noted} onClick={() => { reset(); syncNow(); }}>Fertig</button>
+        <button className="btn primary block" style={{ marginTop: 10 }} disabled={!noted} onClick={() => run(async () => { await engine.confirmRecoveryKey(); reset(); syncNow(); })}>Fertig</button>
       </div>
     );
   }
