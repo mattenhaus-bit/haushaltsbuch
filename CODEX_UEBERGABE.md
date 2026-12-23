@@ -26,7 +26,7 @@ Es gibt **keinen Server** und **keine Geheimnisse/Schlüssel** im Code. Die Fina
 - Kein `--force`-Push, keine Löschungen außerhalb des Repos.
 
 ## Teil 1: Hochladen & online stellen
-1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **115 Tests** in `src/` (Stand 23.12.2026, Version 0.11). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
+1. Im Ordner `app`: `npm ci`, `npm test`, `npm run build` – alles muss fehlerfrei durchlaufen. Erwartet: **144 Tests** in `src/` (Stand 23.12.2026, Version 0.11). Lokal beim Nutzer kann ein zusätzlicher Test aus `privat/` mitlaufen (prüft mit den echten Excel-Dateien); der gehört nicht ins Repository.
 2. Git ist bereits initialisiert (Branch `main`). Datenschutz-Prüfung wie oben, dann erster Commit.
 3. Neues GitHub-Repository **`haushaltsbuch`** im Konto des Nutzers anlegen.
    - Hinweis: GitHub Pages ist im kostenlosen Konto nur für **öffentliche** Repositories verfügbar. Das ist hier unkritisch, weil keine Daten und keine Geheimnisse im Code sind. Falls der Nutzer ein Pro-Konto hat, geht auch privat. Im Zweifel den Nutzer fragen.
@@ -157,3 +157,21 @@ Test auf einem Android-Handy (Chrome) mit einer Person ohne Vorwissen. Ersetzt f
 - Einführung: Beim Aufteilen erscheint „Weiter“ erst, wenn alles aufgeht; sonst steht dort, was zu tun ist. Stimmt es beim Speichern doch nicht, geht sie zum Aufteilen zurück.
 - Ist der Betrag vollständig verteilt (Rest null), geht die Hauptbeschreibung nicht verloren: `splitBookings` setzt sie zu den Posten („Klopapier (Wocheneinkauf)“; Posten ohne Namen übernehmen sie). Das Formular kündigt es vor dem Speichern an.
 - Tests: `src/lib/split.test.ts` (115 gesamt).
+
+## Version 0.11.3 – Zweiter Tab blockiert nicht mehr (Stand 23.12.2026)
+
+Befund des Nutzers: Ist die App schon in einem Tab offen, lädt ein zweiter nicht („Lade Haushaltsbuch …“ ohne Ende); „Speichert …“ hing über eine Minute. Nachgestellt, indem ein Tab eine Datenbank-Transaktion offen hält. Vermutete Ursache auf dem Handy: Der eingefrorene Hintergrund-Tab hält so eine Transaktion.
+- `useAppData` (`src/data.ts`): Tabs im Hintergrund lesen nicht mehr bei jeder Änderung alles neu, sondern erst wieder, wenn sie sichtbar werden.
+- `clearAbandonedTours` schreibt beim Start nur noch, wenn es etwas aufzuräumen gibt. Antwortet der Browser nicht auf die Frage nach offenen Durchläufen, wird nichts gelöscht.
+- Start wartet nicht mehr auf `storage.persist()`; Startfehler werden angezeigt. `Starting.tsx`: nach 5 s Hinweis auf andere Tabs und „Neu laden“.
+- Speichern/Löschen: nach 4 s Hinweis auf andere Tabs; es bleibt bei einem Speichervorgang.
+- „Mehr“, ganz unten: System, Browser und Speicherzeit (`src/lib/device.ts`) – wird nur angezeigt, nie gesendet.
+- Tests: `tour.test.ts`, `device.test.ts` (122 gesamt).
+
+## Version 0.12 – Geld zurück, Hilfe, deutlichere Einführung (Stand 23.12.2026)
+
+Enthält auch alles aus 0.11.3 (nicht einzeln veröffentlicht).
+- **Geld zurück (Retoure, Erstattung):** gespeichert wie bisher als Ausgabe mit Minus; das Vorzeichen setzt die App (`isBack` in `ExpenseForm`), weil Handy-Tastaturen oft kein Minus haben. Zugang: Kauf antippen → „Geld zurückbekommen“ (vorausgefüllt, der Kauf bleibt unverändert) oder ＋ → „Geld zurückbekommen (Retoure)“. Rückzahlungen zählen nicht für Vorschläge und Läden-Reihenfolge. Monatsseite: Kategorie mit negativem Betrag zeigt keinen Balken.
+- **Hilfe „Wie buche ich …?“:** Inhalte und Suche in `src/lib/help.ts`, Anzeige `src/components/HelpList.tsx`; unter „Mehr → Hilfe“ und im Eingabeformular (Eingaben bleiben dabei erhalten).
+- **Einführung:** Hinweis in Akzentfarbe mit Pfeil, dickerer pulsierender Rahmen (nicht bei „weniger Bewegung“), übriger Bereich blasser. Neuer Teil 4 zeigt, wo man Kategorien ändert (Befund aus dem Einsteiger-Test).
+- Tests: `help.test.ts`, darunter Nachrechnen der Ratschläge zu Jahresbeitrag und Retoure (144 gesamt).

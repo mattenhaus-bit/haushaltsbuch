@@ -1,6 +1,7 @@
 /**
  * Einführung für neue Nutzer: Schritt für Schritt an den echten Knöpfen und Feldern.
- * Drei Teile: Einnahme eintragen, Ausgabe eintragen, beide Beispiele unter „Buchungen“ selbst wieder löschen.
+ * Vier Teile: Einnahme eintragen, Ausgabe eintragen, beide Beispiele unter „Buchungen“ selbst wieder löschen,
+ * zeigen, wo man Kategorien ändert.
  * Was davon übrig bleibt (Abbruch, App geschlossen), löscht die App (siehe beginTour/endTour/clearAbandonedTours).
  *
  * Der Rahmen ist ein Stil am Ziel selbst (Attribut data-tour-on), und der Hinweis steht im Seitenfluss direkt
@@ -43,12 +44,12 @@ const hasAmount = () => (parseEuro(val('[data-tour=amount] input')) ?? 0) > 0;
 const splitOk = () => !q('[data-tour=split][data-problem]');
 const deleting = () => !!q('[role=dialog] [data-tour=delete]');
 
-const P1 = 'Teil 1 von 3 · Einnahme', P2 = 'Teil 2 von 3 · Ausgabe', P3 = 'Teil 3 von 3 · Löschen';
+const P1 = 'Teil 1 von 4 · Einnahme', P2 = 'Teil 2 von 4 · Ausgabe', P3 = 'Teil 3 von 4 · Löschen', P4 = 'Teil 4 von 4 · Anpassen';
 const inIncome = { part: P1, when: () => form('income'), back: 'in-add' };
 const inExpense = { part: P2, when: () => form('expense'), back: 'ex-add' };
 
 const STEPS: Step[] = [
-  { id: 'start', title: 'Willkommen im Haushaltsbuch', text: 'In etwa zwei Minuten trägst du eine Einnahme und eine Ausgabe ein und löschst sie wieder. Danach kannst du alles Wichtige.' },
+  { id: 'start', title: 'Willkommen im Haushaltsbuch', text: 'In etwa drei Minuten trägst du eine Einnahme und eine Ausgabe ein, löschst sie wieder und siehst, wo du Kategorien änderst. Danach kannst du alles Wichtige.' },
 
   { id: 'in-add', part: P1, target: 'add', title: 'Alles beginnt mit ＋', text: 'Hier trägst du alles ein. Tippe auf ＋.', until: () => form('expense') || form('income') },
   { id: 'in-tab', part: P1, target: 'tab-income', title: 'Zuerst das Geld, das reinkommt', text: 'Tippe auf „Einnahme“.', until: () => form('income'), when: () => form('expense') || form('income'), back: 'in-add' },
@@ -69,7 +70,11 @@ const STEPS: Step[] = [
   { id: 'del-in', part: P3, target: 'ex-income', title: 'Deine Einnahme', text: (m) => `Tippe auch sie an.${m ? ` Sie steht im ${monthLabel(m)}, weil Einnahmen am Monatsende für den nächsten Monat zählen.` : ''}`, until: (c) => deleting() || !c.has('income'), when: () => !!q('[data-screen=tx]'), back: 'list' },
   { id: 'del-in2', part: P3, target: 'delete', title: 'Löschen', text: 'Tippe auf „Löschen“.', until: (c) => !c.has('income'), when: deleting, back: 'del-in' },
 
-  { id: 'end', title: 'Herzlichen Glückwunsch!', text: 'Du kannst jetzt alles, was du für dein Haushaltsbuch brauchst. Der Anfang ist gemacht – ab heute weißt du, wo dein Geld bleibt. Die Beispiele sind gelöscht, unter „Mehr“ kannst du die Einführung wiederholen.' }
+  { id: 'more', part: P4, target: 'nav-more', title: 'An dich anpassen', text: 'Kein Auto, kein Haustier? Unter „Mehr“ änderst du die Kategorien. Tippe darauf.', until: () => !!q('[data-tour=more-cats]') },
+  { id: 'cats', part: P4, target: 'more-cats', title: 'Kategorien', text: 'Tippe auf „Kategorien“.', until: () => !!q('[data-tour=cats]'), when: () => !!q('[data-tour=more-cats], [data-tour=cats]'), back: 'more' },
+  { id: 'cats-in', part: P4, target: 'cats', title: 'Hier änderst du sie', text: 'Tippst du später eine Kategorie an, kannst du sie umbenennen, ausblenden oder löschen. Der kleine Pfeil rechts zeigt die Unterkategorien.', when: () => !!q('[data-tour=cats]'), back: 'more' },
+
+  { id: 'end', title: 'Herzlichen Glückwunsch!', text: 'Du kannst jetzt alles, was du für dein Haushaltsbuch brauchst. Der Anfang ist gemacht – ab heute weißt du, wo dein Geld bleibt. Bei Sonderfällen wie einer Retoure hilft „Mehr → Hilfe“. Unter „Mehr“ kannst du auch die Einführung wiederholen.' }
 ];
 const LAST = STEPS.length - 1;
 const at = (id: string) => STEPS.findIndex((s) => s.id === id);
@@ -77,7 +82,8 @@ const at = (id: string) => STEPS.findIndex((s) => s.id === id);
 /** Beim ersten Start anbieten? Nur für neue Nutzer ohne Buchungen. */
 export async function shouldOfferTour(): Promise<boolean> {
   if (await A.getSetting<boolean>('tour:done', false)) return false;
-  if ((await A.openTours()).length) return false; // läuft gerade in einem anderen Tab
+  const open = await A.openTours();
+  if (!open || open.length) return false; // läuft gerade in einem anderen Tab
   return (await db.transactions.filter((t) => !t.deleted).count()) === 0;
 }
 
@@ -161,7 +167,9 @@ export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
         if (nav) {
           const r = el.getBoundingClientRect();
           const side = r.left < 232 && window.innerWidth >= 900; // PC: Leiste links, sonst unten
-          const next = side ? { left: 248, top: Math.max(12, r.top - 8) } : { bottom: window.innerHeight - r.top + 16 };
+          const w = Math.min(340, window.innerWidth - 24);
+          const arrow = Math.min(w - 26, Math.max(26, r.left + r.width / 2 - (window.innerWidth - w) / 2)); // Pfeil zeigt auf den Knopf
+          const next: React.CSSProperties = side ? { left: 248, top: Math.max(12, r.top - 8) } : { bottom: window.innerHeight - r.top + 22, '--ax': `${Math.round(arrow)}px` } as React.CSSProperties;
           setFloat((p) => (p && JSON.stringify(p) === JSON.stringify(next) ? p : next));
         } else setFloat(null);
       } else setFloat(null);

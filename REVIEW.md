@@ -318,3 +318,30 @@ Drei neue Tests, darunter für mehrere Beträge und mit/ohne Postennamen: Summe 
 Der gemeldete Beschreibungsverlust ist für die geprüften Fälle behoben: Bei positivem Rest trägt dieser die Hauptbeschreibung; bei Rest null wird sie an die Posten angehängt beziehungsweise von namenlosen Posten übernommen. `EntrySheet` verwendet `splitBookings` nur nach erfolgreicher Prüfung und übergibt die erzeugten Posten an `addSplit`; die Summe bleibt erhalten. Der Hinweis im Formular kündigt die Behandlung bei Rest null an. Die neuen Tests decken Rest, vollständige Verteilung und verschiedene Postennamen ab.
 
 Ergebnis: 115/115 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Testbetragsabgleich ergab keine Treffer; ausgeschlossene Dateien waren nicht für den Commit vorgesehen. Der Build weist weiterhin auf das Hauptpaket knapp über 500 kB hin. Ein eigener interaktiver Browsertest wurde bei dieser Nachprüfung nicht durchgeführt.
+
+## Review Version 0.12 durch Codex
+
+**Mittel – Hilfe empfiehlt eine doppelte Berücksichtigung von Jahresbeiträgen** (`src/lib/help.ts`, Thema „Beitrag nur einmal im Jahr“): Die Antwort empfiehlt zunächst, den Beitrag als wiederkehrende Fixkosten anzulegen, und anschließend für denselben Beitrag einen Rücklagen-Topf zu nutzen und die Rechnung daraus zu bezahlen. Die App berücksichtigt aber sowohl die fällige Fixkostenbuchung als auch die Topf-Raten bei den Fixkosten (`src/lib/calc.ts`, `summarizeMonth`). Eine zusätzlich aus dem Topf erfasste Ausgabe reduziert den Topfstand, entfernt aber die Fixkostenbuchung nicht. Beispiel: Ein Jahresbeitrag von 120 € und zwölf Topf-Raten zu 10 € belasten das verfügbare Jahresbudget insgesamt mit 240 €, obwohl die Rechnung nur 120 € beträgt. Die Hilfe sollte zwei alternative Vorgehensweisen eindeutig beschreiben oder die Umsetzung passend verknüpfen. Veröffentlichung bis zur Korrektur zurückgestellt.
+
+Die statische Prüfung der Rückzahlung ergab: Eine Rückzahlung wird als negative Ausgabenbuchung neu angelegt; der ursprüngliche Kauf wird dabei nicht geändert. Die bestehenden Schutzmechanismen gegen wiederholtes Speichern bleiben verwendet. Reguläre Ausgaben und Fixkosten werden getrennt behandelt. Kein interaktiver Browsertest durchgeführt.
+
+`useAppData` verwendet im Hintergrund nach einem ersten erfolgreichen Laden den zuletzt gelesenen Stand und stößt beim Sichtbarwerden eine neue Abfrage an. Ein zunächst im Hintergrund geöffneter Tab ohne gespeicherten Stand liest allerdings einmal; ein bereits laufender Lesevorgang wird beim Verbergen nicht abgebrochen. Kein geräteübergreifender Praxistest durchgeführt.
+
+Die Einführungsbereinigung markiert nur ausdrücklich mit einer Durchlaufkennung versehene Beispiele als gelöscht; echte Buchungen werden dabei nicht ausgewählt. Randfall: Ohne Web Locks liefert `openTours` eine leere Liste, sodass ein zweiter App-Start eine noch laufende Einführung fälschlich als abgebrochen behandeln kann. Auch zwischen Sperrenabfrage und Bereinigung kann sich die Liste laufender Durchläufe ändern. Betroffen sind die Einführung und ihre Beispielbuchungen, nicht echte Buchungen. Bei einer fehlgeschlagenen oder zeitüberschrittenen Sperrenabfrage wird hingegen nicht bereinigt.
+
+Prüfungen: `npm ci` erfolgreich, 142/142 Tests bestanden, Build erfolgreich, `npm audit` ohne Schwachstellen. Der Build meldet weiterhin ein Hauptpaket über 500 kB. Datenschutzprüfung: ausgeschlossene Verzeichnisse und Dateitypen nicht zum Commit vorgesehen, kein Client-Secret gefunden; Abgleich der Testbeträge mit den privaten Startdaten ohne personenbezogenen Betragstreffer. Übereinstimmungen bei Texten waren allgemeine Begriffe; ein numerischer Treffer war eine Browser-Versionsnummer. Keine privaten Werte wurden in diesen Bericht übernommen.
+
+### Umsetzung Version 0.12 (Claude, 23.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Mittel – Hilfe empfiehlt doppelte Berücksichtigung von Jahresbeiträgen | ✅ behoben | Die Antwort beschreibt jetzt zwei Wege als Entweder-oder und warnt ausdrücklich davor, beide zu nutzen. Beim Thema „Für Größeres zurücklegen“ steht derselbe Hinweis. Die übrigen Antworten wurden auf doppeltes Zählen durchgesehen. |
+| Randfall – Einführung ohne Web Locks bzw. beim gleichzeitigen Start | bekannt | Unverändert, betrifft nur Beispielbuchungen. |
+
+Zwei neue Tests rechnen die Ratschläge über ein ganzes Jahr nach: Jahresbeitrag 120 € als Fixkosten = 120 €, über den Topf = 120 €, beides zusammen = 240 € (davor warnt die Hilfe). Kauf und Retoure heben sich auf. 144/144 Tests, `tsc`, Build.
+
+### Nachprüfung Version 0.12 durch Codex
+
+Der Befund zu Jahresbeitrag und Rücklagen-Topf ist behoben: Die Hilfe beschreibt die beiden Wege ausdrücklich als Alternativen und warnt in beiden Themen vor einer zusätzlichen Erfassung derselben Rechnung als Fixkosten. Die neuen Tests rechnen die Jahresbelastung für beide Wege und für die Doppelzählung nach; ein weiterer Test prüft die Verrechnung von Kauf und Rückzahlung. Die Tests prüfen die Berechnung, nicht automatisch jede Formulierung der Hilfe.
+
+`npm ci` erfolgreich, 144/144 Tests bestanden, Build erfolgreich, `npm audit` ohne Schwachstellen. Der Build weist weiterhin auf das Hauptpaket über 500 kB hin. Datenschutzprüfung: Keine ausgeschlossenen Dateien für den Commit vorgesehen, kein Client-Secret gefunden; Abgleich der geänderten Testwerte und Beispieltexte mit den privaten Startdaten ohne personenbezogenen Treffer. Numerische Überschneidungen betrafen Bildschirmbreiten und eine Zeilennummer. Die zuvor dokumentierten Randfälle zur Einführung und zu Hintergrund-Tabs bleiben unverändert. Kein eigener interaktiver Browsertest bei dieser Nachprüfung.

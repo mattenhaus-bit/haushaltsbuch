@@ -183,8 +183,8 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
                   <span className="cico" style={{ background: catTint(col) }}>{c?.icon ?? '•'}</span>
                   <div className="grow">
                     <div className="flex"><span className="grow title">{c?.name ?? 'Unbekannt'}</span><span className="amt num">{euro(r.actual)}</span></div>
-                    <div className="track"><i style={{ width: `${(r.actual / scale) * 100}%`, background: col }} />{r.plan > 0 && <span className="planmark" style={{ left: `calc(${(r.plan / scale) * 100}% - 1px)` }} />}</div>
-                    <div className="sub">{r.plan > 0 ? (r.actual > r.plan ? `${euroShort(r.actual - r.plan)} über Plan (${euroShort(r.plan)})` : `${euroShort(r.plan - r.actual)} unter Plan (${euroShort(r.plan)})`) : `${pct(r.actual, s.expenses)} % der Ausgaben`}</div>
+                    <div className="track"><i style={{ width: `${Math.max(0, r.actual / scale) * 100}%`, background: col }} />{r.plan > 0 && <span className="planmark" style={{ left: `calc(${(r.plan / scale) * 100}% - 1px)` }} />}</div>
+                    <div className="sub">{r.actual < 0 ? 'Mehr zurückbekommen als ausgegeben' : r.plan > 0 ? (r.actual > r.plan ? `${euroShort(r.actual - r.plan)} über Plan (${euroShort(r.plan)})` : `${euroShort(r.plan - r.actual)} unter Plan (${euroShort(r.plan)})`) : `${pct(r.actual, s.expenses)} % der Ausgaben`}</div>
                   </div>
                 </div>
               );

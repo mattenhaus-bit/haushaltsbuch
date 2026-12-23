@@ -16,6 +16,9 @@ import { PotSheet } from './PotSheet';
 import { removeImport, type ImportLogEntry } from '../import/apply';
 import { applyCategoryUpgrade, categoryUsage, deleteCategory, hasCategoryV2, planCategoryUpgrade, PROTECTED_CATEGORIES } from '../db/categories';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { HelpList } from '../components/HelpList';
+import type { EntryPreset } from '../App';
+import { deviceText } from '../lib/device';
 import { readSaveTime } from '../lib/saveTime';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
@@ -24,7 +27,7 @@ const GROUPS: [CategoryGroup, string][] = [['expense', 'Ausgaben'], ['income', '
 /** Tresor eingerichtet, aber der Wiederherstellungsschlüssel ist noch nicht als notiert bestätigt */
 export const keyOpen = (d: AppData) => !!d.settings['sync:vault'] && !!d.settings['sync:pendingKey'];
 
-export type MorePage = 'cats' | 'shops' | 'pots' | 'accounts' | 'sync' | 'backup' | 'excel' | 'settings';
+export type MorePage = 'cats' | 'shops' | 'pots' | 'accounts' | 'sync' | 'backup' | 'excel' | 'settings' | 'help';
 
 /** Breiter Bildschirm: Menü und Bereich nebeneinander */
 function useWide() {
@@ -55,8 +58,10 @@ function useSubPage(initial: MorePage | undefined, wide: boolean): [MorePage | n
   return [page, open, back];
 }
 
-export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: string) => void; startTour: () => void; initial?: MorePage }) {
+export function More({ d, toast, openEntry, startTour, initial }: { d: AppData; toast: (m: string) => void; openEntry: (e: EntryPreset) => void; startTour: () => void; initial?: MorePage }) {
   const saveTime = readSaveTime();
+  const [device, setDevice] = useState('');
+  useEffect(() => { deviceText().then(setDevice, () => {}); }, []);
   const [pot, setPot] = useState<Pot | 'new' | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [acc, setAcc] = useState<Account | null>(null);
@@ -140,7 +145,7 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
       ['backup', '💾', 'Datensicherung', lastBackup ? `Letzte Datei: ${new Date(lastBackup).toLocaleDateString('de-DE')}` : 'Noch keine Datei gesichert'],
       ['excel', '📊', 'Excel-Import', imports.length ? `Übernommen: ${imports.map((l) => l.year).join(', ')}` : 'Für die eigene Haushaltsbuch-Vorlage']
     ] },
-    { head: 'App', items: [['settings', '⚙️', 'Einstellungen', 'Darstellung, Monatswechsel']] }
+    { head: 'App', items: [['help', '❔', 'Hilfe', 'Wie buche ich …? Zum Beispiel eine Retoure'], ['settings', '⚙️', 'Einstellungen', 'Darstellung, Monatswechsel']] }
   ];
   const title = MENU.flatMap((g) => g.items).find((x) => x[0] === shown)?.[2];
 
@@ -159,7 +164,7 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
                 <div className="grouphead">{g.head}</div>
                 <div className="card flush menu">
                   {g.items.map(([id, icon, name, sub]) => (
-                    <button key={id} className={`menurow ${wide && shown === id ? 'on' : ''}`} aria-current={wide && shown === id ? 'page' : undefined} onClick={() => open(id)}>
+                    <button key={id} data-tour={`more-${id}`} className={`menurow ${wide && shown === id ? 'on' : ''}`} aria-current={wide && shown === id ? 'page' : undefined} onClick={() => open(id)}>
                       <span className="cico sm" style={{ background: 'var(--surface-2)' }} aria-hidden="true">{icon}</span>
                       <span className="grow"><span className="title">{name}</span><span className="sub">{sub}</span></span>
                       <span aria-hidden="true" className="muted">›</span>
@@ -168,14 +173,14 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
                   {g.head === 'App' && (
                     <button className="menurow" onClick={startTour}>
                       <span className="cico sm" style={{ background: 'var(--surface-2)' }} aria-hidden="true">👋</span>
-                      <span className="grow"><span className="title">Einführung ansehen</span><span className="sub">In einer Minute erklärt</span></span>
+                      <span className="grow"><span className="title">Einführung ansehen</span><span className="sub">In drei Minuten erklärt</span></span>
                       <span aria-hidden="true" className="muted">›</span>
                     </button>
                   )}
                 </div>
               </div>
             ))}
-            <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.11.2{saveTime ? <><br />Speichern: zuletzt {saveTime.last} ms, höchstens {saveTime.max} ms</> : ''}</p>
+            <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.12{device && <><br />{device}</>}{saveTime ? <><br />Speichern: zuletzt {saveTime.last} ms, höchstens {saveTime.max} ms</> : ''}</p>
           </nav>
         )}
         <div className="stack">
@@ -189,7 +194,7 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
                 {GROUPS.map(([g, l]) => <button key={g} className={catGroup === g ? 'on' : ''} onClick={() => setCatGroup(g)}>{l}</button>)}
               </div>
               {catGroup === 'expense' && needsUpgrade && <CategoryUpgradeCard d={d} toast={toast} />}
-              <p className="small muted" style={{ margin: '0 0 4px' }}>Antippen zum Ändern, Ausblenden oder Löschen.</p>
+              <p className="small muted" data-tour="cats" style={{ margin: '0 0 4px' }}>Antippen zum Ändern, Ausblenden oder Löschen.</p>
               {mains.filter((c) => !c.archived).map((c) => {
                 const subs = d.categories.filter((x) => x.parentId === c.id);
                 const open = openCat === c.id;
@@ -223,6 +228,16 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
                   ))}
                 </details>
               )}
+            </div>
+          )}
+          {shown === 'help' && (
+            <div className="card">
+              <h2>Wie buche ich …?</h2>
+              <HelpList can={['refund', 'transfer', 'cats', 'pots', 'backup', 'sync']} onAction={(a) => {
+                if (a === 'refund') openEntry({ mode: 'expense', refund: true });
+                else if (a === 'transfer') openEntry({ mode: 'transfer' });
+                else open(a);
+              }} />
             </div>
           )}
           {shown === 'shops' && (

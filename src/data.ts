@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type Account, type Category, type MerchantRule, type Pot, type Recurring, type Transaction } from './db/schema';
 import { budgetAccountId } from './lib/calc';
@@ -18,26 +19,48 @@ const byOrder = <T extends { order: number }>(a: T, b: T) => a.order - b.order;
 
 /** Lädt alle Daten reaktiv. Bei einem Haushaltsbuch (einige tausend Buchungen) ist das schnell genug. */
 export function useAppData(): AppData | undefined {
+  const visible = useVisible();
+  const last = useRef<AppData>(undefined);
   return useLiveQuery(async () => {
-    const [accounts, categories, recurring, pots, txs, merchants, settingsArr] = await Promise.all([
-      db.accounts.toArray(), db.categories.toArray(), db.recurring.toArray(), db.pots.toArray(),
-      db.transactions.toArray(), db.merchants.toArray(), db.settings.toArray()
-    ]);
-    const live = <T extends { deleted?: 0 | 1 }>(x: T[]) => x.filter((i) => !i.deleted);
-    const cats = live(categories).sort(byOrder);
-    const accs = live(accounts).sort(byOrder);
-    return {
-      accounts: accs,
-      categories: cats,
-      recurring: live(recurring).sort((a, b) => a.dueDay - b.dueDay),
-      pots: live(pots).sort(byOrder),
-      txs: live(txs),
-      merchants: live(merchants).sort(byOrder),
-      settings: Object.fromEntries(settingsArr.map((s) => [s.key, s.value])),
-      budgetAcc: budgetAccountId(accs),
-      catById: new Map(categories.map((c) => [c.id, c]))
-    };
-  });
+    if (!visible && last.current) return last.current;
+    return (last.current = await readAll());
+  }, [visible]);
+}
+
+/**
+ * Tabs im Hintergrund lesen nicht mit: Sonst liest jeder offene Tab nach jeder Buchung alles neu. Friert das Handy
+ * ihn dabei ein, hält er die Datenbank fest, und der sichtbare Tab kann weder starten noch speichern.
+ */
+function useVisible(): boolean {
+  const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
+  useEffect(() => {
+    const on = () => setVisible(document.visibilityState !== 'hidden');
+    on();
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  return visible;
+}
+
+async function readAll(): Promise<AppData> {
+  const [accounts, categories, recurring, pots, txs, merchants, settingsArr] = await Promise.all([
+    db.accounts.toArray(), db.categories.toArray(), db.recurring.toArray(), db.pots.toArray(),
+    db.transactions.toArray(), db.merchants.toArray(), db.settings.toArray()
+  ]);
+  const live = <T extends { deleted?: 0 | 1 }>(x: T[]) => x.filter((i) => !i.deleted);
+  const cats = live(categories).sort(byOrder);
+  const accs = live(accounts).sort(byOrder);
+  return {
+    accounts: accs,
+    categories: cats,
+    recurring: live(recurring).sort((a, b) => a.dueDay - b.dueDay),
+    pots: live(pots).sort(byOrder),
+    txs: live(txs),
+    merchants: live(merchants).sort(byOrder),
+    settings: Object.fromEntries(settingsArr.map((s) => [s.key, s.value])),
+    budgetAcc: budgetAccountId(accs),
+    catById: new Map(categories.map((c) => [c.id, c]))
+  };
 }
 
 export function catLabel(d: AppData, id?: string): string {

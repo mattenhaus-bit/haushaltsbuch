@@ -104,3 +104,28 @@ describe('Einführung anbieten', () => {
     }
   });
 });
+
+describe('App-Start neben einem anderen Tab', () => {
+  beforeEach(async () => {
+    useTestDb(`start-${Math.random()}`);
+    await seedIfEmpty();
+  });
+
+  it('ohne abgebrochene Einführung wird beim Start nichts geschrieben (sonst wartet der neue Tab auf den alten)', async () => {
+    await A.addExpense({ amount: 3605, date: '2030-03-05', categoryId: 'exp-sonstiges' });
+    const tx = vi.spyOn(db, 'transaction');
+    expect(await A.clearAbandonedTours()).toBe(0);
+    expect(tx).not.toHaveBeenCalled();
+    tx.mockRestore();
+  });
+
+  it('antwortet der Browser nicht, welche Durchläufe offen sind, wird nichts gelöscht', async () => {
+    const run = await A.beginTour();
+    const id = await A.addExpense({ amount: 3642, date: '2030-03-05', categoryId: 'exp-sonstiges', example: run });
+    vi.stubGlobal('navigator', { locks: { query: () => new Promise(() => {}) } });
+    expect(await A.openTours()).toBeUndefined();
+    expect(await A.clearAbandonedTours()).toBe(0);
+    vi.stubGlobal('navigator', {});
+    expect((await db.transactions.get(id as string))?.deleted).toBeFalsy();
+  });
+});

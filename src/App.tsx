@@ -6,6 +6,7 @@ import { repairCategoryRefs } from './db/categories';
 import { initClock } from './db/meta';
 import { addMonths, currentMonth, type Month } from './lib/dates';
 import { useAppData } from './data';
+import { Starting } from './components/Starting';
 import { EntrySheet, type EntryMode } from './components/EntrySheet';
 import { Toast } from './components/ui';
 import { UpdateBar } from './components/UpdateBar';
@@ -21,7 +22,7 @@ import { IcBills, IcHome, IcList, IcMore, IcPlus, IcYear } from './components/Ic
 import type { JSX } from 'react';
 
 type Screen = 'overview' | 'tx' | 'bills' | 'year' | 'more';
-export interface EntryPreset { mode: EntryMode; from?: string; to?: string; amount?: number; text?: string }
+export interface EntryPreset { mode: EntryMode; refund?: boolean; from?: string; to?: string; amount?: number; text?: string }
 
 const NAV: [Screen, () => JSX.Element, string][] = [
   ['overview', IcHome, 'Monat'],
@@ -43,6 +44,7 @@ async function loadPreviewData() {
 
 export default function App() {
   const [ready, setReady] = useState(false);
+  const [startError, setStartError] = useState<string>();
   const [screen, setScreen] = useState<Screen>('overview');
   const [more, setMore] = useState<{ n: number; page?: MorePage }>({ n: 0 }); // n: erneutes Antippen von „Mehr“ öffnet wieder das Menü
   const [month, setMonth] = useState<Month>(currentMonth());
@@ -62,11 +64,12 @@ export default function App() {
       await A.clearAbandonedTours(); // Einführung wurde mittendrin geschlossen: Beispielbuchung entfernen
       await A.ensureMonth(currentMonth());
       // Speicher als „dauerhaft“ anfragen (verringert das Risiko, dass der Browser Daten löscht)
-      try { await navigator.storage?.persist?.(); } catch { /* nicht unterstützt */ }
+      // Nicht darauf warten: Manche Browser antworten erst nach einer Rückfrage
+      navigator.storage?.persist?.().catch(() => { /* nicht unterstützt */ });
       setReady(true);
       if (!import.meta.env.VITE_PREVIEW && (await shouldOfferTour())) setTour(true); // erster Start: Einführung anbieten
       if (!import.meta.env.VITE_PREVIEW) startAutoSync(); // Vorschau-Datei synchronisiert nie
-    })();
+    })().catch((e) => setStartError(e instanceof Error ? e.message : String(e)));
   }, []);
 
   useEffect(() => {
@@ -90,7 +93,7 @@ export default function App() {
   const goHome = useCallback(() => { setScreen('overview'); setMonth(currentMonth()); setEditTx(null); }, []);
   const endTour = useCallback(() => { setTour(false); setTourRun(undefined); setEntry(null); }, []);
 
-  if (!ready || !d) return <div className="empty" style={{ paddingTop: 80 }}>Lade Haushaltsbuch …</div>;
+  if (!ready || !d) return <Starting error={startError} />;
 
   return (
     <div className="app">
@@ -118,9 +121,9 @@ export default function App() {
         {screen === 'tx' && <Transactions d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'bills' && <Bills d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'year' && <Suspense fallback={<div className="empty">Lädt …</div>}><Year d={d} /></Suspense>}
-        {screen === 'more' && <More key={more.n} initial={more.page} d={d} toast={setToast} startTour={() => setTour(true)} />}
+        {screen === 'more' && <More key={more.n} initial={more.page} d={d} toast={setToast} openEntry={setEntry} startTour={() => setTour(true)} />}
       </main>
-      {entry && <EntrySheet d={d} mode={entry.mode} preset={entry} example={tourRun} onClose={() => setEntry(null)} onSaved={saved} />}
+      {entry && <EntrySheet d={d} mode={entry.mode} refund={entry.refund} preset={entry} example={tourRun} onClose={() => setEntry(null)} onSaved={saved} />}
       {editTx && <EntrySheet d={d} edit={editTx} onClose={() => setEditTx(null)} onSaved={saved} />}
       {toast && <Toast text={toast} onDone={clearToast} />}
       <UpdateBar />

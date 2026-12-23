@@ -7,6 +7,7 @@ import { centsToInput, euro, parseEuro } from '../lib/money';
 import { topCategories, type AppData } from '../data';
 import { CategoryPicker, Field, Sheet } from './ui';
 import { SuggestList } from './pickers';
+import { HelpList } from './HelpList';
 import { buildHistory, catPath, categoryForEntry, rankShops, suggestTexts, type HistoryItem } from '../lib/suggest';
 import { noteSaveTime } from '../lib/saveTime';
 import { splitBookings, splitResult, type SplitPart } from '../lib/split';
@@ -17,6 +18,8 @@ interface Props {
   d: AppData;
   mode?: EntryMode;
   edit?: Transaction;
+  /** Geld zurück (Retoure, Erstattung): Ausgabe mit Minus, ohne dass jemand ein Minus tippen muss */
+  refund?: boolean;
   preset?: Partial<{ from: string; to: string; amount: number; text: string }>;
   /** Kennung der laufenden Einführung: neue Ausgabe oder Einnahme ist eine Beispielbuchung */
   example?: string;
@@ -24,34 +27,52 @@ interface Props {
   onSaved: (msg: string) => void;
 }
 
-export function EntrySheet({ d, mode: initialMode = 'expense', edit, preset, example, onClose, onSaved }: Props) {
-  const [deleting, onceDelete, deleteError] = useOnce();
+export function EntrySheet({ d, mode: initialMode = 'expense', edit, refund: startRefund = false, preset, example, onClose, onSaved }: Props) {
+  const [deleting, onceDelete, deleteError, deleteSlow] = useOnce();
   const editMode: EntryMode | undefined = edit
     ? edit.kind === 'income' ? 'income' : edit.kind === 'transfer' ? 'transfer' : 'expense'
     : undefined;
   const [mode, setMode] = useState<EntryMode>(editMode ?? initialMode);
-  const title = edit ? (edit.kind === 'bill' ? 'Fixkosten bearbeiten' : 'Buchung bearbeiten') : mode === 'transfer' ? 'Umbuchung' : 'Neue Buchung';
+  const [refund, setRefund] = useState(startRefund);
+  const [help, setHelp] = useState(false);
+  const back = refund && mode === 'expense'; // neue Rückzahlung, frei oder zu einem Kauf (edit)
+  const isPurchase = edit?.kind === 'expense' && edit.amount > 0 && !edit.example;
+  const title = help ? 'Wie buche ich …?' : back ? 'Geld zurück' : edit ? (edit.kind === 'bill' ? 'Fixkosten bearbeiten' : 'Buchung bearbeiten') : mode === 'transfer' ? 'Umbuchung' : 'Neue Buchung';
   return (
     <Sheet title={title} onClose={onClose}>
-      {!edit && mode !== 'transfer' && (
+      {help && (
+        <>
+          <button type="button" className="linkbtn" onClick={() => setHelp(false)}>‹ Zurück zur Eingabe</button>
+          <HelpList can={['refund', 'transfer']} onAction={(a) => { setHelp(false); setRefund(a === 'refund'); setMode(a === 'transfer' ? 'transfer' : 'expense'); }} />
+        </>
+      )}
+      <div className="entrybody" hidden={help}>
+      {back && !edit && <button type="button" className="linkbtn" onClick={() => setRefund(false)}>‹ Doch eine Ausgabe</button>}
+      {!edit && !back && mode !== 'transfer' && (
         <div className="seg" style={{ marginBottom: 14 }}>
           {([['expense', 'Ausgabe'], ['income', 'Einnahme']] as const).map(([m, l]) => (
             <button key={m} data-tour={`tab-${m}`} className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>
           ))}
         </div>
       )}
-      {mode === 'expense' && <ExpenseForm d={d} edit={edit} example={example} onDone={onSaved} />}
+      {mode === 'expense' && <ExpenseForm key={edit && back ? 'refund' : 'form'} d={d} edit={back ? undefined : edit} refund={back} refundOf={back ? edit : undefined} example={example} onDone={onSaved} />}
       {mode === 'income' && <IncomeForm d={d} edit={edit} example={example} onDone={onSaved} />}
       {mode === 'transfer' && <TransferForm d={d} edit={edit} preset={preset} onDone={onSaved} />}
-      {!edit && mode !== 'transfer' && (
-        <button type="button" className="linkbtn quiet" onClick={() => setMode('transfer')}>⇄ Geld zwischen eigenen Konten verschieben</button>
+      {!edit && !back && mode !== 'transfer' && (
+        <>
+          <button type="button" className="linkbtn quiet" onClick={(e) => { setMode('expense'); setRefund(true); e.currentTarget.closest('.sheet')?.scrollTo({ top: 0 }); }}>↩ Geld zurückbekommen (Retoure)</button>
+          <button type="button" className="linkbtn quiet" onClick={() => setMode('transfer')}>⇄ Geld zwischen eigenen Konten verschieben</button>
+          <button type="button" className="linkbtn quiet" onClick={(e) => { setHelp(true); e.currentTarget.closest('.sheet')?.scrollTo({ top: 0 }); }}>❔ Wie buche ich …? Hilfe öffnen</button>
+        </>
       )}
-      <SaveError text={deleteError} />
-      {edit && (
+      {isPurchase && !back && <button type="button" className="btn block" style={{ marginTop: 8 }} onClick={(e) => { setRefund(true); e.currentTarget.closest('.sheet')?.scrollTo({ top: 0 }); }}>↩ Geld zurückbekommen</button>}
+      <SaveError text={deleteError} slow={deleteSlow} />
+      {edit && !back && (
         <button className="btn danger block" data-tour="delete" style={{ marginTop: 10 }} disabled={deleting} onClick={() => onceDelete(async () => { await A.deleteTx(edit.id); onSaved('Gelöscht'); })}>
           Löschen
         </button>
       )}
+      </div>
     </Sheet>
   );
 }
@@ -60,16 +81,18 @@ export function EntrySheet({ d, mode: initialMode = 'expense', edit, preset, exa
  * Speichern nur einmal gleichzeitig: Wer mehrfach tippt (langsames Gerät, Tastatur schließt sich),
  * erzeugt sonst mehrere gleiche Buchungen. Der Knopf zeigt „Speichert …“, bis es fertig ist.
  */
-function useOnce(): [boolean, (fn: () => Promise<void>) => void, string | null] {
+function useOnce(): [boolean, (fn: () => Promise<void>) => void, string | null, boolean] {
   const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false); // hängt vermutlich an einem anderen Tab
   const run = async (fn: () => Promise<void>) => {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError(null);
     const start = performance.now();
+    const wait = setTimeout(() => setSlow(true), 4000);
     try {
       await fn();
       noteSaveTime(performance.now() - start);
@@ -77,14 +100,20 @@ function useOnce(): [boolean, (fn: () => Promise<void>) => void, string | null] 
       console.error(e);
       setError(e instanceof Error && e.message ? e.message : 'Unbekannter Fehler');
     } finally {
+      clearTimeout(wait);
+      setSlow(false);
       running.current = false;
       setBusy(false);
     }
   };
-  return [busy, run, error];
+  return [busy, run, error, slow];
 }
 
-function SaveError({ text }: { text: string | null }) {
+/** Beim Erscheinen ins Bild rollen */
+const intoView = (el: HTMLElement | null) => el?.scrollIntoView({ block: 'center' });
+
+function SaveError({ text, slow }: { text: string | null; slow: boolean }) {
+  if (slow) return <p ref={intoView} className="note small" role="alert"><b>Das dauert ungewöhnlich lange.</b> Ist das Haushaltsbuch noch in einem anderen Tab oder als App offen? Schließe es dort, dann geht es hier von selbst weiter. Lass dieses Fenster so lange offen.</p>;
   return text ? <p className="small neg" role="alert">Das hat nicht geklappt. Deine Eingaben sind noch da – bitte noch einmal versuchen. ({text})</p> : null;
 }
 
@@ -163,16 +192,18 @@ const ENDED = 'Beispiel nicht gespeichert – die Einführung wurde beendet.';
 /** So viele Läden stehen in der wischbaren Leiste, alle weiteren unter „Alle“ */
 const SWIPE_SHOPS = 20;
 
-function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transaction; example?: string; onDone: (m: string) => void }) {
-  const [saving, once, error] = useOnce();
-  const [amount, setAmount] = useState(edit ? centsToInput(edit.amount) : '');
-  const [cat, setCat] = useState<string | undefined>(edit?.categoryId);
-  const [text, setText] = useState(edit?.text ?? '');
-  const [shop, setShop] = useState(edit?.merchant ?? '');
+function ExpenseForm({ d, edit, refund, refundOf, example, onDone }: { d: AppData; edit?: Transaction; refund: boolean; refundOf?: Transaction; example?: string; onDone: (m: string) => void }) {
+  const [saving, once, error, slow] = useOnce();
+  const isBill = edit?.kind === 'bill';
+  const from = edit ?? refundOf;
+  const [amount, setAmount] = useState(from ? centsToInput(isBill ? from.amount : Math.abs(from.amount)) : '');
+  const [cat, setCat] = useState<string | undefined>(from?.categoryId);
+  const [text, setText] = useState(edit ? edit.text ?? '' : refundOf ? `Retoure ${refundOf.text ?? ''}`.trim() : '');
+  const [shop, setShop] = useState(from?.merchant ?? '');
   const [done, setDone] = useState({ count: 0, sum: 0, last: '' }); // „Speichern und nächster Laden“
   const [date, setDate] = useState(edit?.date ?? today());
-  const [potId, setPotId] = useState(edit?.potId ?? '');
-  const [catTouched, setCatTouched] = useState(!!edit);
+  const [potId, setPotId] = useState(from?.potId ?? '');
+  const [catTouched, setCatTouched] = useState(!!from);
   const [picking, setPicking] = useState(false);
   const [parts, setParts] = useState<SplitPart[]>([]);
   const top = useMemo(() => topCategories(d, 'expense', 8), [d]);
@@ -186,9 +217,11 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
   const ranked = useMemo(() => rankShops(d.txs, d.merchants, today()), [d.txs, d.merchants]);
   const [allShops, setAllShops] = useState(false);
   const pickShop = (l: string) => { setShop(l); setAllShops(false); };
-  const isBill = edit?.kind === 'bill';
-  const cents = parseEuro(amount);
-  const split = splitResult(cents, parts);
+  // Geld zurück ist eine Ausgabe mit Minus. Das Vorzeichen setzt die App, denn Handy-Tastaturen haben oft kein Minus.
+  const raw = parseEuro(amount);
+  const isBack = !isBill && (refund || (edit?.amount ?? 0) < 0 || (raw ?? 0) < 0);
+  const cents = raw !== null && isBack ? -Math.abs(raw) : raw;
+  const split = splitResult(cents, isBack ? [] : parts);
   // Fixkosten aus einer Vorlage: Änderung nur für diesen Monat oder dauerhaft?
   const rec = isBill && edit?.recurringId ? d.recurring.find((r) => r.id === edit.recurringId) : undefined;
   const day = Number(date.slice(8, 10));
@@ -211,7 +244,7 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
 
   const save = async (more = false) => {
     if (cents === null || cents === 0) return;
-    let msg = `${euro(cents)} gespeichert`;
+    let msg = isBack ? `${euro(-cents)} zurück eingetragen` : `${euro(cents)} gespeichert`;
     if (edit) {
       await A.updateTx(edit.id, { amount: cents, categoryId: cat, text: text.trim() || undefined, date, ...(isBill ? {} : { merchant: shop.trim() || undefined, potId: potId || undefined }) });
       const notes: string[] = [];
@@ -247,11 +280,12 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
   const catLine = cat ? catPath(d.catById.get(cat), d.catById) : undefined;
   const catIcon = cat ? (d.catById.get(cat)?.icon ?? d.catById.get(d.catById.get(cat)?.parentId ?? '')?.icon ?? '') : '';
   return (
-    <form data-form={edit ? 'edit' : 'expense'} onSubmit={(e) => { e.preventDefault(); once(() => save()); }}>
+    <form data-form={edit ? 'edit' : isBack ? 'refund' : 'expense'} onSubmit={(e) => { e.preventDefault(); once(() => save()); }}>
       <div aria-live="polite">
         {done.count > 0 && <div className="note saved">✓ {done.last} gespeichert{done.count > 1 ? ` · ${done.count} Käufe, zusammen ${euro(done.sum)}` : ''}. Jetzt der nächste:</div>}
       </div>
-      <AmountField key={done.count} value={amount} onChange={setAmount} autoFocus={!edit} next="#exp-text" label={parts.length ? 'Gesamtbetrag vom Bon' : undefined} />
+      <AmountField key={done.count} value={amount} onChange={setAmount} autoFocus={!from} next="#exp-text" label={isBack ? 'So viel hast du zurückbekommen' : parts.length ? 'Gesamtbetrag vom Bon' : undefined} />
+      {isBack && <div className="note small backnote">↩ Wird von deinen Ausgaben abgezogen, ein Minus brauchst du nicht.{refundOf && ' Nur ein Teil kam zurück? Dann ändere den Betrag.'}</div>}
       <div className="field" data-tour="what">
         <label htmlFor="exp-text">{isBill ? 'Bezeichnung' : 'Wofür?'}</label>
         <input id="exp-text" className="input" enterKeyHint="next" onKeyDown={enterTo(isBill ? '[data-tour=save]' : '#exp-shop')} value={text} autoComplete="off" onChange={(e) => { setText(e.target.value); if (!e.target.value.trim() && !shop.trim() && !edit) setCatTouched(false); }}
@@ -298,14 +332,14 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
           )}
         </div>
       )}
-      {!edit && !isBill && <div data-tour="split" data-problem={split.problem ? '1' : undefined}>{parts.length > 0
+      {!edit && !isBill && !isBack && <div data-tour="split" data-problem={split.problem ? '1' : undefined}>{parts.length > 0
         ? <SplitEditor d={d} total={cents} mainCat={cat} mainText={text} parts={parts} onChange={setParts} history={items} />
         : <button type="button" className="linkbtn" onClick={() => setParts([{ amount: '' }])}>+ Betrag aufteilen (optional)</button>}</div>}
       <div className="flex">
         <div className="grow"><Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field></div>
         {!isBill && d.pots.length > 0 && (
           <div className="grow">
-            <Field label="Bezahlt aus">
+            <Field label={isBack ? 'Zurück auf' : 'Bezahlt aus'}>
               <select className="input" value={potId} onChange={(e) => setPotId(e.target.value)}>
                 <option value="">Haushaltskonto</option>
                 {d.pots.filter((p) => !p.archived).map((p) => <option key={p.id} value={p.id}>Topf {p.name}</option>)}
@@ -333,17 +367,17 @@ function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transact
           )}
         </div>
       )}
-      {potId && <div className="note">Wird aus dem Topf bezahlt und belastet den Monat nicht. Geld dafür vom Tagesgeld holen.</div>}
-      <SaveError text={error} />
+      {potId && <div className="note">{isBack ? 'Das Geld kommt zurück in den Topf und verändert den Monat nicht.' : 'Wird aus dem Topf bezahlt und belastet den Monat nicht. Geld dafür vom Tagesgeld holen.'}</div>}
+      <SaveError text={error} slow={slow} />
       {split.problem && <p className="small neg" style={{ textAlign: 'center' }}>{split.problem}</p>}
       <button className="btn primary block" data-tour="save" disabled={saving || !canSave}>{saving ? 'Speichert …' : 'Speichern'}</button>
-      {!edit && <button type="button" className="btn block" style={{ marginTop: 8 }} disabled={saving || !canSave} onClick={() => once(() => save(true))}>Speichern und nächster Laden</button>}
+      {!edit && !isBack && <button type="button" className="btn block" style={{ marginTop: 8 }} disabled={saving || !canSave} onClick={() => once(() => save(true))}>Speichern und nächster Laden</button>}
     </form>
   );
 }
 
 function IncomeForm({ d, edit, example, onDone }: { d: AppData; edit?: Transaction; example?: string; onDone: (m: string) => void }) {
-  const [saving, once, error] = useOnce();
+  const [saving, once, error, slow] = useOnce();
   const shift = (d.settings.incomeShiftDay as number) ?? 25;
   const [amount, setAmount] = useState(edit ? centsToInput(edit.amount) : '');
   const [cat, setCat] = useState<string | undefined>(edit?.categoryId ?? 'inc-gehalt');
@@ -388,14 +422,14 @@ function IncomeForm({ d, edit, example, onDone }: { d: AppData; edit?: Transacti
         </div>
       </div>
       {auto !== date.slice(0, 7) && month === null && <p className="small muted" style={{ marginTop: -6 }}>Eingang ab dem {shift}. → zählt automatisch für den Folgemonat.</p>}
-      <SaveError text={error} />
+      <SaveError text={error} slow={slow} />
       <button className="btn primary block" data-tour="save" disabled={saving || cents === null || cents === 0}>{saving ? 'Speichert …' : 'Speichern'}</button>
     </form>
   );
 }
 
 function TransferForm({ d, edit, preset, onDone }: { d: AppData; edit?: Transaction; preset?: Props['preset']; onDone: (m: string) => void }) {
-  const [saving, once, error] = useOnce();
+  const [saving, once, error, slow] = useOnce();
   const giro = d.budgetAcc ?? d.accounts[0]?.id;
   const [from, setFrom] = useState(edit?.accountId ?? preset?.from ?? giro);
   const [to, setTo] = useState(edit?.toAccountId ?? preset?.to ?? d.accounts.find((a) => a.kind === 'depot')?.id ?? '');
@@ -429,7 +463,7 @@ function TransferForm({ d, edit, preset, onDone }: { d: AppData; edit?: Transact
       <Field label="Notiz (optional)"><input className="input" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <p className="small muted">Umbuchungen verschieben Geld zwischen deinen Konten. Sie sind weder Einnahme noch Ausgabe.</p>
-      <SaveError text={error} />
+      <SaveError text={error} slow={slow} />
       <button className="btn primary block" disabled={saving || cents === null || cents <= 0 || from === to}>{saving ? 'Speichert …' : 'Speichern'}</button>
     </form>
   );

@@ -104,7 +104,7 @@ export interface HistoryItem { text: string; categoryId?: string; count: number;
 export function buildHistory(txs: Transaction[], kind: 'expense' | 'income' = 'expense', field: 'any' | 'text' | 'merchant' = 'any'): HistoryItem[] {
   const map = new Map<string, { text: string; cats: Map<string, number>; count: number; last: string; amount?: number }>();
   for (const t of txs) {
-    if (t.deleted || t.kind !== kind) continue;
+    if (t.deleted || t.kind !== kind || t.amount < 0) continue; // Rückzahlungen sind keine Käufe
     const label = ((field === 'any' ? t.merchant || t.text : t[field]) || '').trim();
     if (!label || label.length < 2 || /^(abgleich|ausgleich)\b/i.test(label)) continue;
     const key = norm(label);
@@ -262,7 +262,7 @@ export function rankShops(txs: Transaction[], merchants: MerchantRule[], today: 
   const now = Date.parse(today);
   const map = new Map<string, { label: string; count: number; score: number; last: string }>();
   for (const t of txs) {
-    if (t.deleted || t.kind !== 'expense') continue;
+    if (t.deleted || t.kind !== 'expense' || t.amount < 0) continue;
     // früher stand der Laden auch im Beschreibungsfeld – dann zählt er, wenn er als Laden bekannt ist
     const label = t.merchant?.trim() || known.get(norm(t.text ?? ''));
     const key = norm(label ?? '');

@@ -113,15 +113,23 @@ export async function endTour(run: string): Promise<number> {
   return n;
 }
 
-/** Durchläufe, deren Tab noch offen ist */
-export async function openTours(): Promise<string[]> {
-  const held = (await locks()?.query().catch(() => undefined))?.held ?? [];
-  return held.map((h) => h.name ?? '').filter((n) => n.startsWith(RUN)).map((n) => n.slice(RUN.length));
+/** Durchläufe, deren Tab noch offen ist; undefined, wenn der Browser nicht (rechtzeitig) antwortet */
+export async function openTours(): Promise<string[] | undefined> {
+  const l = locks();
+  if (!l) return [];
+  const state = await Promise.race([l.query().catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1500))]);
+  if (!state) return undefined;
+  return (state.held ?? []).map((h) => h.name ?? '').filter((n) => n.startsWith(RUN)).map((n) => n.slice(RUN.length));
 }
 
 /** Beim App-Start: abgebrochene Durchläufe samt Beispielbuchungen aufräumen, laufende in Ruhe lassen */
 export async function clearAbandonedTours(open?: string[]): Promise<number> {
+  // Erst nur lesen: Beim Start ohne Anlass zu schreiben, ließe den neuen Tab auf jeden anderen Tab warten,
+  // der die Datenbank gerade festhält (z. B. im Hintergrund eingefroren)
+  const keys = (await db.settings.toCollection().primaryKeys()) as string[];
+  if (!keys.some((k) => k.startsWith(RUN)) && !(await db.transactions.filter((t) => !!t.example && !t.deleted).count())) return 0;
   const live = open ?? (await openTours());
+  if (!live) return 0; // unklar, was noch läuft: nichts löschen, der nächste Start räumt auf
   return endRuns((r) => !live.includes(r));
 }
 
