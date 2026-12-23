@@ -288,3 +288,11 @@ Der zuletzt gemeldete Navigationsbefund ist für die geprüften Abläufe behoben
 Die lokale Einstellung ist durch den `sync:`-Ausschluss nicht in exportierten Sicherungen enthalten; die Drive-Synchronisation überträgt die synchronisierten Datentabellen, nicht die Einstellungen. Der entsprechende Test prüft Sicherung und simuliertes Drive. Die bewusst bis zur Bestätigung lesbare lokale Speicherung ist oben dokumentiert. Ein echter Google-Tresor wurde bei dieser Nachprüfung nicht angelegt.
 
 108/108 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Abgleich der Testbeträge ergab keine Treffer; Textüberschneidungen waren allgemeine Begriffe. Der Build weist weiterhin auf das Hauptpaket knapp über 500 kB hin.
+
+## Nachprüfung Version 0.11.1 durch Codex
+
+`centre` ermittelt die Lage von Ziel und Hinweis und scrollt den umgebenden Dialog beziehungsweise die Seite; die Änderung greift nicht in Buchungen oder Synchronisation ein. Die Version in „Mehr“ wurde auf 0.11.1 angepasst.
+
+Darstellungshinweis: Die Position wird einmal beim Wechsel zum Ziel berechnet. Ändert sich der sichtbare Bereich erst danach, etwa während sich eine Bildschirmtastatur öffnet, erfolgt keine erneute Berechnung anhand eines `visualViewport`-Ereignisses. Ob dies auf dem betreffenden iPhone sichtbar stört, wurde nicht auf einem echten Gerät geprüft. Dies ist eine Darstellungsfrage und gemäß Auftrag kein Veröffentlichungsblocker.
+
+108/108 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Testbetragsabgleich ergab keine Treffer; ausgeschlossene Dateien waren nicht für den Commit vorgesehen. Der Build meldet weiterhin das Hauptpaket knapp über 500 kB.

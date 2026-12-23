@@ -94,6 +94,22 @@ function Confetti() {
   );
 }
 
+/**
+ * Ziel samt Hinweis in die Mitte des sichtbaren Bereichs scrollen. Bei Eingabefeldern zählt nur der Teil über
+ * der Handy-Tastatur (gut die Hälfte des Bildschirms); am PC gibt es keine.
+ */
+function centre(el: HTMLElement, hint: HTMLElement, typing: boolean) {
+  if (!el.isConnected) return;
+  const box = el.closest<HTMLElement>('.sheet');
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const top = box ? box.getBoundingClientRect().top : 0;
+  const bottom = typing && touch ? Math.min(window.visualViewport?.height ?? Infinity, window.innerHeight * 0.56) : window.innerHeight - (box ? 0 : 90);
+  const r = el.getBoundingClientRect(), h = hint.getBoundingClientRect();
+  const block = Math.max(h.bottom, r.bottom) - r.top;
+  const wanted = top + Math.max(28, (bottom - top - block) / 2);
+  (box ?? window).scrollBy({ top: r.top - wanted });
+}
+
 export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
   d: AppData; month: Month; setMonth: (m: Month) => void; onEnd: () => void; onRun: (run: string) => void; goHome: () => void;
 }) {
@@ -151,12 +167,12 @@ export function Tour({ d, month, setMonth, onEnd, onRun, goHome }: {
       else if (parent === document.body) { if (host.parentElement !== document.body) document.body.append(host); }
       else if (anchor!.nextElementSibling !== host) anchor!.after(host);
       if (el && !nav && placed !== el) {
-        // neues Ziel: Feld nach oben holen (Platz für Hinweis und Tastatur) und gleich fokussieren – noch
-        // innerhalb des Antippens, sonst öffnet das iPhone die Tastatur nicht
+        // neues Ziel: gleich fokussieren – noch innerhalb des Antippens, sonst öffnet das iPhone die Tastatur nicht –
+        // und danach mit seinem Hinweis in die Mitte holen
         placed = el;
         if (step.need) el.querySelector('input')?.focus({ preventScroll: true });
         else if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
-        el.scrollIntoView({ block: 'start' });
+        requestAnimationFrame(() => centre(el, host, !!step.need));
       }
       timer = setTimeout(tick, 120);
     };

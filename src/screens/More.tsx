@@ -175,7 +175,7 @@ export function More({ d, toast, startTour, initial }: { d: AppData; toast: (m: 
                 </div>
               </div>
             ))}
-            <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.11{saveTime ? <><br />Speichern: zuletzt {saveTime.last} ms, höchstens {saveTime.max} ms</> : ''}</p>
+            <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.11.1{saveTime ? <><br />Speichern: zuletzt {saveTime.last} ms, höchstens {saveTime.max} ms</> : ''}</p>
           </nav>
         )}
         <div className="stack">
