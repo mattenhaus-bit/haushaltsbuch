@@ -61,14 +61,82 @@ export async function ensureMonth(m: Month): Promise<number> {
   return created.length;
 }
 
-export async function categorizeMerchant(text: string): Promise<string | undefined> {
-  const t = text.toLowerCase();
-  const rules = (await db.merchants.toArray()).filter(alive).sort((a, b) => b.pattern.length - a.pattern.length);
-  return rules.find((r) => t.includes(r.pattern))?.categoryId;
+/*
+ * Beispielbuchungen der Einführung tragen die Kennung ihres Durchlaufs (Feld „example“). Nur das von der
+ * Einführung geöffnete Formular setzt sie – was gleichzeitig in einem anderen Tab entsteht, bleibt unberührt.
+ *
+ * Jeder Tab hat seinen eigenen Durchlauf (Einstellung „tour:run:<Kennung>“) und beendet nur diesen. Solange der
+ * Tab offen ist, hält er eine Browser-Sperre gleichen Namens; der Browser gibt sie beim Schließen oder Absturz
+ * selbst frei. Daran erkennt der nächste App-Start, welche Durchläufe wirklich abgebrochen wurden.
+ *
+ * Speichern und Beenden laufen je in einer Transaktion über dieselben Tabellen: Entweder wird erst gespeichert
+ * und dann gelöscht, oder der Durchlauf ist schon beendet – dann schlägt das Speichern sichtbar fehl.
+ */
+const RUN = 'tour:run:';
+const release = new Map<string, () => void>();
+const locks = () => (typeof navigator === 'undefined' ? undefined : navigator.locks);
+
+/** Die Einführung dieses Beispiels ist beendet; es wurde nichts gespeichert */
+export class ExampleEnded extends Error {
+  constructor() { super('Die Einführung ist beendet.'); }
+}
+
+/** Neuen Durchlauf beginnen; liefert seine Kennung */
+export async function beginTour(): Promise<string> {
+  const run = newId();
+  // Erst die Sperre, dann der Eintrag: So gilt der Durchlauf nie fälschlich als abgebrochen
+  await new Promise<void>((ready) => {
+    const l = locks();
+    if (!l) { ready(); return; }
+    l.request(RUN + run, () => new Promise<void>((done) => { release.set(run, done); ready(); })).catch(() => ready());
+  });
+  await setSetting(RUN + run, true);
+  return run;
+}
+
+async function endRuns(which: (run: string) => boolean): Promise<number> {
+  const dev = await deviceId();
+  return db.transaction('rw', [db.transactions, db.settings], async () => {
+    const keys = (await db.settings.toCollection().primaryKeys()) as string[];
+    await db.settings.bulkDelete(keys.filter((k) => k.startsWith(RUN) && which(k.slice(RUN.length))));
+    const rows = await db.transactions.filter((t) => !!t.example && !t.deleted && which(t.example)).toArray();
+    await db.transactions.bulkPut(rows.map((t) => stampSync<Transaction>({ ...t, deleted: 1 }, dev)));
+    return rows.length;
+  });
+}
+
+/** Eigenen Durchlauf beenden und seine Beispielbuchungen löschen; liefert deren Anzahl */
+export async function endTour(run: string): Promise<number> {
+  const n = await endRuns((r) => r === run);
+  release.get(run)?.();
+  release.delete(run);
+  return n;
+}
+
+/** Durchläufe, deren Tab noch offen ist */
+export async function openTours(): Promise<string[]> {
+  const held = (await locks()?.query().catch(() => undefined))?.held ?? [];
+  return held.map((h) => h.name ?? '').filter((n) => n.startsWith(RUN)).map((n) => n.slice(RUN.length));
+}
+
+/** Beim App-Start: abgebrochene Durchläufe samt Beispielbuchungen aufräumen, laufende in Ruhe lassen */
+export async function clearAbandonedTours(open?: string[]): Promise<number> {
+  const live = open ?? (await openTours());
+  return endRuns((r) => !live.includes(r));
+}
+
+/** Ausgaben schreiben; Beispielbuchungen nur, solange ihr Durchlauf noch läuft */
+async function putExpenses(txs: Transaction[], example?: string) {
+  if (!example) { await db.transactions.bulkPut(txs); return; }
+  await db.transaction('rw', [db.transactions, db.settings], async () => {
+    if (!(await db.settings.get(RUN + example))) throw new ExampleEnded();
+    await db.transactions.bulkPut(txs.map((t) => ({ ...t, example })));
+  });
 }
 
 export interface ExpenseInput {
   amount: Cents; categoryId?: string; date: Day; text?: string; merchant?: string; potId?: string; tripId?: string; splitId?: string;
+  example?: string; // nur von der Einführung gesetzt
 }
 
 async function expenseTx(e: ExpenseInput): Promise<Transaction> {
@@ -86,36 +154,21 @@ async function expenseTx(e: ExpenseInput): Promise<Transaction> {
 
 export async function addExpense(e: ExpenseInput) {
   const tx = await expenseTx(e);
-  await db.transactions.put(tx);
+  await putExpenses([tx], e.example);
   return tx.id;
-}
-
-/** Einkaufstour: mehrere Läden mit gemeinsamem Datum (ersetzt die „Sammelsumme“ aus Excel).
- *  Zeilen mit gleicher splitId gehören zu einem aufgeteilten Bon. */
-export async function addTrip(date: Day, rows: { merchant: string; amount: Cents; categoryId?: string; text?: string; splitId?: string }[]) {
-  // Einkaufstour erst ab zwei Läden (ein aufgeteilter Bon zählt als ein Laden)
-  const shops = rows.filter((r) => !r.splitId).length + new Set(rows.filter((r) => r.splitId).map((r) => r.splitId)).size;
-  const tripId = shops > 1 ? newId() : undefined;
-  const txs: Transaction[] = [];
-  for (const r of rows) {
-    const categoryId = r.categoryId ?? (await categorizeMerchant(r.merchant)) ?? 'exp-sonstiges';
-    txs.push(await expenseTx({ amount: r.amount, date, merchant: r.merchant, text: r.text, categoryId, tripId, splitId: r.splitId }));
-  }
-  await db.transactions.bulkPut(txs);
-  return txs.length;
 }
 
 /**
  * Aufgeteilter Bon: ein Einkauf, mehrere Kategorien (z. B. Lebensmittel + Drogerie).
- * Jeder Teil wird eine eigene Ausgabe mit gemeinsamer splitId, gleichem Datum und gleicher Beschreibung.
+ * Jeder Teil wird eine eigene Ausgabe mit gemeinsamer splitId, gleichem Datum und gleichem Laden.
  */
-export async function addSplit(s: { date: Day; text?: string; potId?: string; parts: { amount: Cents; categoryId: string }[] }) {
+export async function addSplit(s: { date: Day; merchant?: string; potId?: string; example?: string; parts: { amount: Cents; categoryId: string; text?: string }[] }) {
   const parts = s.parts.filter((p) => p.amount > 0);
   if (!parts.length) throw new Error('Keine Teilbeträge');
   const splitId = parts.length > 1 ? newId() : undefined;
   const txs: Transaction[] = [];
-  for (const p of parts) txs.push(await expenseTx({ amount: p.amount, date: s.date, text: s.text, categoryId: p.categoryId, potId: s.potId, splitId }));
-  await db.transactions.bulkPut(txs);
+  for (const p of parts) txs.push(await expenseTx({ amount: p.amount, date: s.date, text: p.text, merchant: s.merchant, categoryId: p.categoryId, potId: s.potId, splitId }));
+  await putExpenses(txs, s.example);
   return txs.map((t) => t.id);
 }
 

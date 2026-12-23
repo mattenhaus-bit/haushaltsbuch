@@ -217,3 +217,46 @@ Die beiden zuletzt gemeldeten Befunde sind für die geprüften Fälle behoben: B
 
 Erneut geprüft: 83/83 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Der Abgleich der Testbeträge mit den privaten Startdaten ergab keine Treffer; ausgeschlossene Dateien sind nicht Bestandteil des vorgesehenen Commits.
 
+## Review Version 0.10
+
+**Hoch – echte Ausgaben aus einem zweiten Tab können als Beispiele gelöscht werden** (`src/db/actions.ts:68`, `src/db/actions.ts:103`): Die laufende Einführung wird in einer gemeinsamen IndexedDB-Einstellung markiert. `addExpense` und `addSplit` tragen währenddessen jede neue Ausgabe in diese Liste ein, unabhängig davon, ob sie aus der Einführung stammt. Wird im selben Browserprofil parallel in einem zweiten Tab eine echte Ausgabe erfasst, entfernt `clearExamples` sie beim Ende oder Abbruch der Einführung. Empfehlung: Beispielbuchungen ausdrücklich und nur vom Einführungsschritt kennzeichnen; Tests mit zwei parallel geöffneten App-Instanzen ergänzen.
+
+**Mittel – Aufräumen kann mit dem Speichern einer Beispielbuchung kollidieren** (`src/db/actions.ts:69`, `src/db/actions.ts:75`, `src/db/actions.ts:103`): Eintrags-ID und Buchung werden in getrennten Datenbankoperationen gespeichert. Räumt ein anderer Tab oder ein Neustart nach dem Eintragen der ID, aber vor dem Schreiben der Buchung auf, findet `clearExamples` die Buchung noch nicht und leert die Liste. Die anschließend gespeicherte Beispielbuchung bleibt dauerhaft erhalten. Empfehlung: Registrierung, Buchung und Aufräumen transaktional und mit eindeutigem Einführungszustand koordinieren; den Zwischenzustand gezielt testen.
+
+**Mittel – Sparquote kann trotz Entnahme verschwinden** (`src/screens/Overview.tsx`, `show.save`): Die Sichtbarkeit berücksichtigt Einzahlungen und Topfraten der letzten sechs Monate, aber keine Rücküberweisungen (`withdrawals`). Gibt es in diesem Zeitraum nur eine Entnahme, ist der zurückgelegte Wert negativ, die zugehörige Sparquoten-Kachel und deren Detailzugang erscheinen aber nicht. Empfehlung: auch Entnahmen für die Sichtbarkeit berücksichtigen und einen Test für einen Monat mit ausschließlicher Rücküberweisung ergänzen.
+
+Prüfergebnis: 92/92 Tests bestanden; Build erfolgreich; `npm audit` ohne Befund. Die oben beschriebenen Parallelitätsfälle sind in den vorhandenen Tests nicht abgedeckt. Veröffentlichung zurückgestellt.
+
+### Umsetzung Version 0.10 (Claude, 23.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Hoch – echte Ausgaben aus zweitem Tab werden als Beispiel gelöscht | ✅ behoben | Die gemeinsame ID-Liste ist entfallen. Die Beispielbuchung trägt selbst das Feld `example` (Kennung des Durchlaufs). Gesetzt wird es nur vom Formular des Tabs, in dem die Einführung läuft (`App` → `EntrySheet` → `addExpense`/`addSplit`). `clearExamples` löscht ausschließlich Buchungen mit diesem Feld. |
+| Mittel – Aufräumen kollidiert mit Speichern | ✅ behoben | Speichern (`putExpenses`) prüft in derselben Transaktion, ob der Durchlauf (`tour:run`) noch läuft; `clearExamples` beendet ihn und löscht in einer Transaktion über dieselben Tabellen. Entweder wird erst gespeichert und dann gelöscht, oder gar nicht mehr gespeichert. Zusätzlich räumt jeder App-Start markierte Buchungen auf. |
+| Mittel – Sparquote fehlt bei reiner Entnahme | ✅ behoben | Sichtbarkeit zentral in `overviewShows` (`src/lib/calc.ts`): zählt vorhandene Buchungen statt Summen. Gleiche Lücke mitbehoben: Kauf und Erstattung in gleicher Höhe, „Tagesgeld & Töpfe“ bei ausschließlicher Entnahme. |
+
+Neue Tests: zweite Datenbankverbindung während der Einführung, Aufräumen vor dem Speichern, beides gleichzeitig in wechselnder Reihenfolge (20 Durchläufe), Neustart mittendrin, Sichtbarkeit bei reiner Entnahme und bei ausgeglichenen Beträgen. Außerdem im Browser mit zwei Tabs durchgespielt. Lokal: 98/98 Tests, `tsc`, Build, Handy-Browser-Test, echte Sicherung, Sync-Test mit zwei Geräten.
+
+### Nachprüfung Version 0.10 durch Codex
+
+Die drei zuvor gemeldeten Fälle sind in der geprüften Umsetzung adressiert: Echte Ausgaben erhalten die Beispielkennung nicht; Aufräumen und Speichern markierter Ausgaben verwenden dieselben IndexedDB-Tabellen in Transaktionen; die Sparquoten-Sichtbarkeit berücksichtigt Entnahmen. Die zugehörigen Tests bestehen.
+
+**Mittel – zweiter App-Start beendet laufende Einführung ohne Hinweis** (`src/App.tsx:61`, `src/db/actions.ts:81`, `src/db/actions.ts:92`, `src/components/EntrySheet.tsx:229`): Läuft die Einführung in einem Tab und wird ein zweiter Tab desselben Browserprofils neu geöffnet, ruft dessen App-Start `clearExamples` auf und beendet damit den gemeinsamen Durchlauf des ersten Tabs. Dieser behält seine alte Durchlaufkennung. Beim anschließenden Speichern verwirft `putExpenses` die Beispielbuchung wegen der abgelaufenen Kennung stillschweigend; `addExpense` beziehungsweise `addSplit` meldet dennoch Erfolg und das Formular zeigt „gespeichert“. Die erste Einführung kann dadurch ein Beispiel als gespeichert darstellen, obwohl keine Buchung angelegt wurde. Empfehlung: einen aktiven Durchlauf vom Neustart in einem weiteren Tab unterscheiden oder den abgelaufenen Durchlauf als Fehler zurückgeben und im ersten Tab verständlich behandeln; den Ablauf mit zwei vollständigen App-Starts testen.
+
+98/98 Tests bestanden, Build erfolgreich, `npm audit` ohne Befund. Veröffentlichung bis zur Klärung dieses Falles zurückgestellt.
+
+### Umsetzung Nachprüfung Version 0.10 (Claude, 23.12.2026)
+
+| Befund | Status | Umsetzung |
+|---|---|---|
+| Mittel – zweiter App-Start beendet laufende Einführung, Formular meldet trotzdem „gespeichert“ | ✅ behoben | Beide Empfehlungen umgesetzt. (1) Durchläufe sind je Tab getrennt (`tour:run:<Kennung>`), der offene Tab hält eine gleichnamige Browser-Sperre (Web Locks), die der Browser beim Schließen oder Absturz freigibt. `clearAbandonedTours` beim App-Start räumt nur Durchläufe ohne Sperre auf. (2) Ist ein Durchlauf doch beendet, wirft `putExpenses` `ExampleEnded`; das Formular meldet „Beispiel nicht gespeichert – die Einführung wurde beendet.“ |
+
+Gleiche Ursache mitbehoben: „Später“ oder „Beenden“ in einem zweiten Tab beendete ebenfalls den Durchlauf des ersten; `endTour` beendet jetzt nur den eigenen. Läuft eine Einführung, bietet ein weiterer Tab sie nicht zusätzlich an.
+
+Neue Tests: zweiter Start bei laufendem und abgebrochenem Durchlauf, zwei gleichzeitige Durchläufe, sichtbarer Fehler bei beendetem Durchlauf. Im Browser mit zwei vollständigen App-Starts geprüft: Einführung läuft weiter und speichert; nach Schließen des ersten Tabs räumt der Neustart auf; fremd beendeter Durchlauf zeigt die ehrliche Meldung. 100/100 Tests unter Node 22 und 24, `tsc`, Build, Handy-Browser-Test, echte Sicherung, Sync-Test.
+
+### Erneute Nachprüfung Version 0.10 durch Codex
+
+Der zuletzt gemeldete Fall ist im normalen Ablauf mit verfügbaren Web Locks behoben: Jeder Durchlauf hat eine eigene Kennung und Sperre; das Beenden betrifft nur diesen Durchlauf. Ein beendeter Durchlauf führt beim Speichern zu `ExampleEnded` und einer entsprechenden Meldung. Die Markierung wird vom Einführungs-Tab bis zur transaktionalen Speicherung weitergereicht. Die 100 Tests, der Build und `npm audit` bestanden; der Testbetragsabgleich ergab keine Treffer.
+
+**Niedrig – mögliches Zeitfenster beim gleichzeitigen App-Start:** `clearAbandonedTours` ermittelt die gehaltenen Sperren vor seiner Datenbanktransaktion. Startet genau dazwischen ein neuer Durchlauf und wird dessen Einstellung vor der Aufräumtransaktion geschrieben, fehlt seine Kennung noch in der Momentaufnahme und er kann als abgebrochen beendet werden. Die anschließende Beispielbuchung wird nicht gespeichert und das Formular meldet dies durch `ExampleEnded`; echte Buchungen sind nicht betroffen. Empfehlung: die Entscheidung über das Aufräumen je Durchlauf mit der zugehörigen Sperre koordinieren und diesen zeitlichen Ablauf testen. Browser ohne Web Locks verwenden den dokumentierten Rückfall mit derselben Fehlermeldung. Entsprechend der Vorgabe ist dies kein Veröffentlichungsblocker.

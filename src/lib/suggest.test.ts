@@ -3,7 +3,7 @@ import 'fake-indexeddb/auto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { useTestDb, type Category, type Transaction } from '../db/schema';
 import { seedIfEmpty } from '../db/seed';
-import { buildHistory, categoryForText, norm, suggestCategories, suggestTexts } from './suggest';
+import { buildHistory, categoryForEntry, categoryForText, norm, suggestCategories, suggestTexts } from './suggest';
 
 let ctx: { categories: Category[]; catById: Map<string, Category>; merchants: import('../db/schema').MerchantRule[]; txs: Transaction[] };
 
@@ -102,5 +102,38 @@ describe('Vorschläge für Beschreibung / Laden', () => {
   });
   it('normalisiert Umlaute und Sonderzeichen', () => {
     expect(norm('Bäckerei Über-Groß!')).toBe('baeckerei ueber gross');
+  });
+});
+
+describe('„Wofür?“ und „Wo?“', () => {
+  const name = (text: string, shop: string, txs: Transaction[] = []) => {
+    const id = categoryForEntry(text, shop, buildHistory(txs, 'expense', 'text'), buildHistory(txs, 'expense', 'merchant'), ctx.merchants, ctx.categories);
+    return id && ctx.catById.get(id)?.name;
+  };
+  const buy = (id: string, text: string | undefined, merchant: string, categoryId: string) => ({ ...tx(id, '', categoryId), text, merchant }) as Transaction;
+
+  it('der Gegenstand entscheidet, der Laden hilft nur aus', () => {
+    expect(name('Brettspiel', 'Amazon')).toBe('Hobby & Freizeitbedarf');
+    expect(name('Klopapier', 'Aldi')).toBe('Haushaltsbedarf');
+    expect(name('', 'Aldi')).toBe('Supermarkt');
+    expect(name('irgendwas', 'Aldi')).toBe('Supermarkt');
+    expect(name('Aldi', '')).toBe('Supermarkt'); // Laden im falschen Feld geht auch
+  });
+  it('„Sonstiges“ gilt nicht als erkannt', () => {
+    expect(name('', 'Amazon')).toBeUndefined();
+    expect(name('Xyz', 'Amazon')).toBeUndefined();
+  });
+  it('ein Gegenstand von einem Laden prägt nicht den Laden', () => {
+    const hobby = ctx.categories.find((c) => c.name === 'Hobby & Freizeitbedarf')!.id;
+    const txs = [buy('1', 'Brettspiel', 'Laden X', hobby)];
+    expect(name('', 'Laden X', txs)).toBeUndefined();
+    expect(name('', 'Laden X', [...txs, buy('2', undefined, 'Laden X', hobby)])).toBe('Hobby & Freizeitbedarf');
+  });
+  it('zusammengesetzte Wörter: nur mit echtem Wortteil davor', () => {
+    expect(name('Kartenspiel', '')).toBe('Hobby & Freizeitbedarf');
+    expect(name('Winterschuhe', '')).toBe('Kleidung & Schuhe');
+    expect(name('Eiscreme', '')).toBe('Lebensmittel & Getränke');
+    expect(name('Haarfarbe', '')).toBe('Körperpflege & Kosmetik');
+    expect(name('Kleine', '')).toBeUndefined(); // nicht „Leine“
   });
 });

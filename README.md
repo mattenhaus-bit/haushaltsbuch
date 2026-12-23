@@ -5,7 +5,7 @@ Fachliche Grundlage: eine bestehende Excel-Haushaltsbuchvorlage. Konzept: siehe 
 
 ## Stand
 **Fertig und getestet (MVP):**
-- Schnellerfassung: Ausgabe, **Einkauf** (mehrere Läden pro Tour, Händlererkennung), Einnahme (Gehalt ab dem 25. → Folgemonat), Umbuchung
+- Schnellerfassung: Ausgabe (Wofür? / Wo?, Kategorie-Erkennung, gemischter Bon, „Speichern und nächster Laden“), Einnahme (Gehalt ab dem 25. → Folgemonat), Umbuchung
 - Fixkosten-Vorlagen mit Preis-Historie, automatische Monatsanlage, Abhaken wie in Excel
 - Neuer Version-Hinweis („Neue Version verfügbar“), Tastaturbedienung, modale Dialoge mit Fokusführung
 - Rücklagen-Töpfe auf dem Tagesgeld für unregelmäßige Kosten, „aus Topf bezahlen“

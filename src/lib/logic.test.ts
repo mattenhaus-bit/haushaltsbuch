@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { parseEuro } from './money';
 import { addMonths, budgetMonthForIncome, dayInMonth } from './dates';
 import { isDue, priceFor } from './recurring';
-import { summarizeMonth, potStatus, planSuggestion, potPlan } from './calc';
+import { overviewShows, summarizeMonth, potStatus, planSuggestion, potPlan } from './calc';
 import { useTestDb, type Pot, type Recurring } from '../db/schema';
 import { seedIfEmpty } from '../db/seed';
 import * as A from '../db/actions';
@@ -94,19 +94,21 @@ describe('Monatsrechnung mit Datenbank (Beispieldaten)', () => {
     expect(base.potRates).toBe(10000);
 
     await A.addIncome({ amount: 250000, categoryId: 'inc-gehalt', date: '2030-01-28' }); // zählt für Februar
-    await A.addTrip('2030-02-04', [{ merchant: 'Aldi', amount: 4500 }, { merchant: 'Lidl', amount: 6000 }, { merchant: 'Aral', amount: 5000 }]);
+    await A.addExpense({ amount: 4611, date: '2030-02-04', merchant: 'Aldi', categoryId: 'exp-lebensmittel-supermarkt' });
+    await A.addExpense({ amount: 6000, date: '2030-02-04', merchant: 'Lidl', categoryId: 'exp-lebensmittel-supermarkt' });
+    await A.addExpense({ amount: 5402, date: '2030-02-04', merchant: 'Aral', categoryId: 'exp-mobilitaet-tanken' });
     await A.addExpense({ amount: 30000, date: '2030-02-10', text: 'Werkstatt', categoryId: 'exp-mobilitaet-auto', potId: 'pot-auto' });
     await A.addTransfer({ from: 'acc-giro', to: 'acc-depot', amount: 20000, date: '2030-02-27' });
 
     const txs = await db.transactions.toArray();
     const s = summarizeMonth('2030-02', txs, 'acc-giro');
     expect(s.income).toBe(250000);
-    expect(s.expenses).toBe(4500 + 6000 + 5000);
+    expect(s.expenses).toBe(4611 + 6000 + 5402);
     expect(s.potFunded).toBe(30000);
     expect(s.savedOrInvested).toBe(20000);
-    expect(s.available).toBe(250000 - 98800 - 15500 - 20000);
-    expect(s.byCategory.get('exp-lebensmittel-supermarkt')).toBe(10500);
-    expect(s.byCategory.get('exp-mobilitaet-tanken')).toBe(5000);
+    expect(s.available).toBe(250000 - 98800 - 16013 - 20000);
+    expect(s.byCategory.get('exp-lebensmittel-supermarkt')).toBe(10611);
+    expect(s.byCategory.get('exp-mobilitaet-tanken')).toBe(5402);
     const pot = (await db.pots.get('pot-auto'))!;
     expect(potStatus(pot, txs).balance).toBe(-30000);
     await A.togglePaid('pot:pot-auto:2030-02');
@@ -374,24 +376,44 @@ describe('Bon aufteilen', () => {
   });
   it('legt je Teil eine Ausgabe mit gemeinsamer Kennung an; Summe bleibt der Bon-Betrag', async () => {
     const { db } = await import('../db/schema');
-    const ids = await A.addSplit({ date: '2030-04-04', text: 'Wocheneinkauf', parts: [{ amount: 4611, categoryId: 'exp-lebensmittel-supermarkt' }, { amount: 791, categoryId: 'exp-haus-haushalt' }] });
+    const ids = await A.addSplit({ date: '2030-04-04', merchant: 'Markt A', parts: [{ amount: 4611, categoryId: 'exp-lebensmittel-supermarkt', text: 'Wocheneinkauf' }, { amount: 791, categoryId: 'exp-haus-haushalt', text: 'Klopapier' }] });
     const txs = (await db.transactions.bulkGet(ids))!.map((t) => t!);
     expect(txs).toHaveLength(2);
     expect(new Set(txs.map((t) => t.splitId)).size).toBe(1);
     expect(txs[0].splitId).toBeTruthy();
-    expect(txs.every((t) => t.text === 'Wocheneinkauf' && t.date === '2030-04-04' && t.month === '2030-04')).toBe(true);
+    expect(txs.map((t) => t.text)).toEqual(['Wocheneinkauf', 'Klopapier']);
+    expect(txs.every((t) => t.merchant === 'Markt A' && t.date === '2030-04-04' && t.month === '2030-04')).toBe(true);
     expect(txs.reduce((s, t) => s + t.amount, 0)).toBe(5402);
     const s = summarizeMonth('2030-04', await db.transactions.toArray(), 'acc-giro');
     expect(s.expenses).toBe(5402);
   });
-  it('Einkauf mit einem aufgeteilten Laden zählt als ein Laden', async () => {
+  it('ein einzelner Posten braucht keine gemeinsame Kennung', async () => {
     const { db } = await import('../db/schema');
-    await A.addTrip('2030-04-05', [{ merchant: 'Markt A', amount: 3087, categoryId: 'exp-lebensmittel-supermarkt', splitId: 'x' }, { merchant: 'Markt A', amount: 523, categoryId: 'exp-haus-haushalt', splitId: 'x' }]);
-    const txs = (await db.transactions.toArray()).filter((t) => t.kind === 'expense');
-    expect(txs.every((t) => !t.tripId)).toBe(true);
-    await A.addTrip('2030-04-06', [{ merchant: 'Markt A', amount: 3087, splitId: 'y', categoryId: 'exp-lebensmittel-supermarkt' }, { merchant: 'Markt A', amount: 523, splitId: 'y', categoryId: 'exp-haus-haushalt' }, { merchant: 'Markt B', amount: 1229 }]);
-    const tour = (await db.transactions.toArray()).filter((t) => t.date === '2030-04-06');
-    expect(new Set(tour.map((t) => t.tripId)).size).toBe(1);
-    expect(tour[0].tripId).toBeTruthy();
+    const [id] = await A.addSplit({ date: '2030-04-05', merchant: 'Markt A', parts: [{ amount: 3087, categoryId: 'exp-lebensmittel' }, { amount: 0, categoryId: 'exp-haus-haushalt' }] });
+    expect((await db.transactions.get(id))!.splitId).toBeUndefined();
+    expect(await db.transactions.filter((t) => t.kind === 'expense').count()).toBe(1);
+  });
+});
+
+describe('Monatsseite: Karten nur mit Daten, aber nie Daten ohne Karte', () => {
+  const t = (p: object) => ({ id: Math.random().toString(), updatedAt: '', deviceId: 'x', deleted: 0, date: '2030-04-10', month: '2030-04', amount: 3605, accountId: 'acc-giro', kind: 'expense', ...p }) as Parameters<typeof overviewShows>[1][number];
+  const entnahme = t({ kind: 'transfer', accountId: 'acc-tagesgeld', toAccountId: 'acc-giro' });
+
+  it('ohne Buchungen ist nichts zu zeigen', () => {
+    expect(Object.values(overviewShows('2030-04', [])).some(Boolean)).toBe(false);
+    expect(Object.values(overviewShows('2030-04', [t({ deleted: 1 })])).some(Boolean)).toBe(false);
+  });
+  it('nur eine Rücküberweisung: Sparquote erscheint', () => {
+    expect(summarizeMonth('2030-04', [entnahme], 'acc-giro').withdrawals).toBe(3605);
+    expect(overviewShows('2030-04', [entnahme])).toMatchObject({ save: true, transfers: true, income: false });
+  });
+  it('Kauf und Erstattung heben sich auf: Ausgaben erscheinen trotzdem', () => {
+    expect(overviewShows('2030-04', [t({}), t({ amount: -3605 })])).toMatchObject({ expenses: true, trend: true });
+  });
+  it('Topf-Raten und Fixkosten getrennt; Zeitraum sechs Monate', () => {
+    expect(overviewShows('2030-04', [t({ kind: 'bill', potId: 'p' })])).toMatchObject({ pots: true, save: true, fix: false });
+    expect(overviewShows('2030-04', [t({ kind: 'bill' })])).toMatchObject({ fix: true, save: false });
+    expect(overviewShows('2030-04', [t({ month: '2029-11' })])).toMatchObject({ expenses: true, trend: false });
+    expect(overviewShows('2030-04', [t({ month: '2029-10' })]).expenses).toBe(false);
   });
 });

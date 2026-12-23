@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Transaction, TxKind } from '../db/schema';
 import { dayLabel, type Month } from '../lib/dates';
 import { sum } from '../lib/money';
-import { catColor, catIcon, catLabel, catTint, type AppData } from '../data';
+import { catColor, catIcon, catLabel, catTint, txTitle, type AppData } from '../data';
 import { Money, pressable } from '../components/ui';
 import { MonthStrip } from '../components/Header';
 
@@ -32,13 +32,15 @@ export function Transactions({ d, month, setMonth, onEdit }: { d: AppData; month
   const sign = (t: Transaction) => (t.kind === 'income' ? 1 : t.kind === 'transfer' ? 0 : -1);
   const title = (t: Transaction) => {
     if (t.kind === 'transfer') return `${accName(t.accountId)} → ${accName(t.toAccountId)}`;
-    return t.merchant ?? t.text ?? catLabel(d, t.categoryId);
+    return txTitle(d, t);
   };
   const subtitle = (t: Transaction) => {
     const parts: string[] = [];
     if (t.kind === 'transfer') parts.push(t.text ?? 'Umbuchung');
-    else parts.push(catLabel(d, t.categoryId));
-    if (t.merchant && t.text) parts.push(t.text);
+    else {
+      if (t.merchant && t.text) parts.push(`bei ${t.merchant}`);
+      parts.push(catLabel(d, t.categoryId));
+    }
     if (t.kind === 'bill') parts.push(t.paid ? 'bezahlt ✓' : 'offen');
     if (t.kind === 'expense' && t.potId) parts.push(`aus Topf ${d.pots.find((p) => p.id === t.potId)?.name ?? ''}`);
     if (t.kind === 'income' && t.month !== t.date.slice(0, 7)) parts.push('für Folgemonat');

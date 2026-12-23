@@ -90,6 +90,7 @@ export interface Transaction extends SyncMeta {
   potId?: string; // Topf-Rate (bill) oder aus Topf bezahlt (expense)
   paid?: 0 | 1; // Häkchen bei Fixkosten
   source?: string; // Herkunft (z. B. Excel-Import)
+  example?: string; // Beispielbuchung der Einführung (Kennung des Durchlaufs) – wird wieder gelöscht
 }
 
 export interface Budget extends SyncMeta {

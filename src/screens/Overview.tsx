@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import type { Transaction } from '../db/schema';
-import { planSuggestion, potPlan, potStatus, rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
+import { overviewShows, planSuggestion, potPlan, potStatus, rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
 import { potTxId } from '../lib/recurring';
 import { addMonths, currentMonth, daysInMonth, dayLabel, monthLabel, monthShort, today, type Month } from '../lib/dates';
 import { euro, euroShort, type Cents } from '../lib/money';
-import { catColor, catIcon, catLabel, catTint, type AppData } from '../data';
+import { catColor, catIcon, catLabel, catTint, txShop, txTitle, type AppData } from '../data';
 import { CumulativeArea, PlanActualBars, PotRing, Ring, Spark } from '../components/Charts';
 import { MonthStrip } from '../components/Header';
 import { pressable } from '../components/ui';
 import type { EntryPreset } from '../App';
+import { setSetting } from '../db/actions';
 import { KpiSheet, type KpiKind } from './KpiSheet';
 
 /** Topf-Ampel: Farbe immer zusammen mit Symbol und Text (nicht nur Farbe) */
@@ -90,12 +91,20 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
   const saveRate = s.income ? Math.round(((s.savedOrInvested + s.potRates - s.withdrawals) / s.income) * 1000) / 10 : 0;
   const isPastOrNow = month <= cm;
 
+  // Karten erscheinen erst, wenn es etwas zu zeigen gibt (neue Nutzer sehen sonst lauter leere Flächen)
+  const show = overviewShows(month, d.txs);
+  const touches = (id?: string) => !!id && d.txs.some((t) => t.kind === 'transfer' && (t.toAccountId === id || t.accountId === id));
+  const usesDepot = touches(depot?.id);
+  const usesSavings = pots.length > 0 || !!tagesgeld?.floor || touches(tagesgeld?.id);
+  const segShown = [show.fix, show.expenses, show.transfers, show.pots];
+
   return (
     <>
       <div className="pagehead">
         <div><h1>{monthLabel(month)}</h1><div className="sub">Dein Monat auf einen Blick</div></div>
       </div>
       <MonthStrip month={month} onChange={setMonth} />
+      <FirstSteps d={d} openEntry={openEntry} go={go} />
 
       <div className="cols c32">
         <div className="stack">
@@ -113,38 +122,41 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
               </div>
               <div className="legend">
                 <div className="li"><span /><span>Einnahmen{s.withdrawals > 0 ? ' + Entnahmen' : ''}</span><span className="v num">{euro(base)}</span></div>
-                {segs.map((x) => (
+                {segs.filter((_, k) => segShown[k]).map((x) => (
                   <div className="li" key={x.label}><span className="dot" style={{ background: x.color }} /><span>{x.label}</span><span className="v num">−{euro(x.value)}</span></div>
                 ))}
                 <div className="li rest"><span /><span>{s.available >= 0 ? 'Bleibt übrig' : 'Fehlt noch'}</span><span className="v num">{euro(s.available)}</span></div>
               </div>
             </div>
             <div className="actions">
-              {s.available <= -100 && tagesgeld && d.budgetAcc && (
+              {s.available <= -100 && usesSavings && tagesgeld && d.budgetAcc && (
                 <button className="hbtn primary" onClick={() => openEntry({ mode: 'transfer', from: tagesgeld.id, to: d.budgetAcc, amount: -s.available, text: `Ausgleich ${monthLabel(month)}` })}>Aus Tagesgeld ausgleichen</button>
               )}
-              {s.available >= 100 && depot && d.budgetAcc && isPastOrNow && s.income > 0 && (
+              {s.available >= 100 && usesDepot && depot && d.budgetAcc && isPastOrNow && s.income > 0 && (
                 <button className="hbtn primary" onClick={() => openEntry({ mode: 'transfer', from: d.budgetAcc, to: depot.id, amount: s.available, text: `Investieren ${monthLabel(month)}` })}>{euroShort(s.available)} investieren</button>
               )}
               {s.billsOpen > 0 && <button className="hbtn" onClick={() => go('bills')}>{euroShort(s.billsOpen)} Fixkosten offen</button>}
-              <button className="hbtn" onClick={() => openEntry({ mode: 'trip' })}>Einkauf erfassen</button>
+              <button className="hbtn" onClick={() => openEntry({ mode: 'expense' })}>Ausgabe eintragen</button>
             </div>
           </section>
 
-          <div className="tiles t4">
-            <div className="tile click" {...pressable(() => setKpi('income'))} aria-label="Einnahmen – Details"><div className="k"><i style={{ background: 'var(--pos)' }} />Einnahmen</div><div className="v num">{euroShort(s.income)}</div><Delta cur={s.income} prev={prev.income} goodWhenUp prevLabel={pl} /><Spark values={hist.map((h) => h.income)} color="var(--pos)" /></div>
-            <div className="tile click" {...pressable(() => setKpi('expenses'))} aria-label="Ausgaben – Details"><div className="k"><i style={{ background: 'var(--s-exp)' }} />Ausgaben</div><div className="v num">{euroShort(s.expenses)}</div><Delta cur={s.expenses} prev={prev.expenses} goodWhenUp={false} prevLabel={pl} /><Spark values={hist.map((h) => h.expenses)} color="var(--s-exp)" /></div>
-            <div className="tile click" {...pressable(() => setKpi('fix'))} aria-label="Fixkosten – Details"><div className="k"><i style={{ background: 'var(--s-fix)' }} />Fixkosten</div><div className="v num">{euroShort(fix)}</div><Delta cur={fix} prev={prev.bills - prev.potRates} goodWhenUp={false} prevLabel={pl} /><Spark values={hist.map((h) => h.bills - h.potRates)} color="var(--s-fix)" /></div>
-            <div className="tile click" {...pressable(() => setKpi('save'))} aria-label="Sparquote – Details"><div className="k"><i style={{ background: 'var(--s-save)' }} />Sparquote</div><div className="v num">{saveRate.toLocaleString('de-DE')} %</div><div className="d">{euroShort(s.savedOrInvested + s.potRates - s.withdrawals)} zurückgelegt</div><Spark values={hist.map((h) => (h.income ? (h.savedOrInvested + h.potRates - h.withdrawals) / h.income : 0))} color="var(--s-save)" /></div>
-          </div>
+          {(show.income || show.expenses || show.fix || show.save) && <div className="tiles t4">
+            {show.income && <div className="tile click" {...pressable(() => setKpi('income'))} aria-label="Einnahmen – Details"><div className="k"><i style={{ background: 'var(--pos)' }} />Einnahmen</div><div className="v num">{euroShort(s.income)}</div><Delta cur={s.income} prev={prev.income} goodWhenUp prevLabel={pl} /><Spark values={hist.map((h) => h.income)} color="var(--pos)" /></div>}
+            {show.expenses && <div className="tile click" {...pressable(() => setKpi('expenses'))} aria-label="Ausgaben – Details"><div className="k"><i style={{ background: 'var(--s-exp)' }} />Ausgaben</div><div className="v num">{euroShort(s.expenses)}</div><Delta cur={s.expenses} prev={prev.expenses} goodWhenUp={false} prevLabel={pl} /><Spark values={hist.map((h) => h.expenses)} color="var(--s-exp)" /></div>}
+            {show.fix && <div className="tile click" {...pressable(() => setKpi('fix'))} aria-label="Fixkosten – Details"><div className="k"><i style={{ background: 'var(--s-fix)' }} />Fixkosten</div><div className="v num">{euroShort(fix)}</div><Delta cur={fix} prev={prev.bills - prev.potRates} goodWhenUp={false} prevLabel={pl} /><Spark values={hist.map((h) => h.bills - h.potRates)} color="var(--s-fix)" /></div>}
+            {show.save && <div className="tile click" {...pressable(() => setKpi('save'))} aria-label="Sparquote – Details"><div className="k"><i style={{ background: 'var(--s-save)' }} />Sparquote</div><div className="v num">{saveRate.toLocaleString('de-DE')} %</div><div className="d">{euroShort(s.savedOrInvested + s.potRates - s.withdrawals)} zurückgelegt</div><Spark values={hist.map((h) => (h.income ? (h.savedOrInvested + h.potRates - h.withdrawals) / h.income : 0))} color="var(--s-save)" /></div>}
+          </div>}
 
+          {show.trend && (
           <div className="card">
             <h2>Ausgabenverlauf <small>{planTotal > 0 ? `Plan ${euroShort(planTotal)}` : 'flexible Ausgaben'}</small></h2>
             {todayIdx >= 0 || s.expenses > 0 ? (
               <CumulativeArea days={days} current={cumul(month)} previous={cumul(addMonths(month, -1))} budget={planTotal || undefined} todayIdx={todayIdx >= 0 ? todayIdx : days - 1} />
             ) : <div className="empty">Dieser Monat liegt in der Zukunft.</div>}
           </div>
+          )}
 
+          {last3.length > 0 && (
           <div className="card">
             <h2>Plan und Ist <small>Plan = Ø der letzten 3 Monate</small></h2>
             <PlanActualBars groups={[
@@ -154,9 +166,11 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
               { label: 'Gespart', plan: avg((h) => h.savedOrInvested + h.potRates), actual: s.savedOrInvested + s.potRates, color: 'var(--s-save)' }
             ]} />
           </div>
+          )}
         </div>
 
         <div className="stack">
+          {catRows.length > 0 && (
           <div className="card">
             <h2>Kategorien <small>{euro(s.expenses)}</small></h2>
             {catRows.length === 0 && <div className="empty">Noch keine Ausgaben. Tippe auf <b>+</b>.</div>}
@@ -179,10 +193,12 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
               <div className="small muted" style={{ paddingTop: 10 }}>Noch nichts ausgegeben für: {catRows.filter((r) => r.actual === 0).map((r) => d.catById.get(r.id)?.name).join(', ')}</div>
             )}
           </div>
+          )}
 
+          {bills.length > 0 && (
           <div className="card">
             <h2>Fixkosten im {monthShort(month)} <small>{euroShort(s.billsPaid)} von {euroShort(s.bills)} bezahlt</small></h2>
-            {bills.length === 0 ? <div className="empty">Keine Fixkosten für diesen Monat.</div> : (
+            {(
               <div className="upcoming">
                 {bills.map((b) => (
                   <button key={b.id} className={`upc ${b.paid ? 'paid' : ''}`} onClick={() => go('bills')} style={{ textAlign: 'left' }}>
@@ -194,7 +210,9 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
               </div>
             )}
           </div>
+          )}
 
+          {usesSavings && (
           <div className="card">
             <h2>Tagesgeld & Töpfe <button className="btn sm" onClick={() => go('more')}>Alle Töpfe</button></h2>
             {tagesgeld?.floor !== undefined && (
@@ -226,6 +244,7 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
             })}
             <div className="pot" style={{ borderBottom: 0 }}><span /><b>Tagesgeld soll</b><b className="num">{euro((tagesgeld?.floor ?? 0) + potsTotal)}</b></div>
           </div>
+          )}
 
           {topExpenses.length > 0 && (
             <div className="card flush">
@@ -234,8 +253,8 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
                 <div className="row click topx" key={t.id} {...pressable(() => onEdit(t))}>
                   <span className="rank num">{i + 1}</span>
                   <div className="grow" style={{ minWidth: 0 }}>
-                    <div className="title">{t.merchant ?? t.text ?? catLabel(d, t.categoryId)}</div>
-                    <div className="sub">{dayLabel(t.date)} · {catLabel(d, t.categoryId)}{t.potId ? ' · aus Topf' : ''}</div>
+                    <div className="title">{txTitle(d, t)}</div>
+                    <div className="sub">{dayLabel(t.date)}{txShop(t)} · {catLabel(d, t.categoryId)}{t.potId ? ' · aus Topf' : ''}</div>
                     <div className="topbar"><i style={{ width: `${Math.max(3, (t.amount / topExpenses[0].amount) * 100)}%`, background: catColor(d, t.categoryId) }} /></div>
                   </div>
                   <span className="amt num">{euro(t.amount)}</span>
@@ -244,21 +263,44 @@ export function Overview({ d, month, setMonth, openEntry, go, onEdit }: {
             </div>
           )}
 
+          {recent.length > 0 && (
           <div className="card flush">
             <div className="h2" style={{ padding: '10px 0 0' }}>Letzte Buchungen <button className="btn sm" onClick={() => go('tx')}>Alle</button></div>
-            {recent.length === 0 && <div className="empty">Noch nichts gebucht.</div>}
             {recent.map((t) => (
               <div className="row click" key={t.id} {...pressable(() => onEdit(t))}>
                 <span className="cico sm" style={{ background: catTint(catColor(d, t.categoryId)) }}>{t.kind === 'transfer' ? '⇄' : catIcon(d, t.categoryId)}</span>
-                <div className="grow"><div className="title">{t.kind === 'transfer' ? (t.text ?? 'Umbuchung') : t.merchant ?? t.text ?? catLabel(d, t.categoryId)}</div><div className="sub">{dayLabel(t.date)} · {t.kind === 'transfer' ? 'Umbuchung' : catLabel(d, t.categoryId)}</div></div>
+                <div className="grow"><div className="title">{t.kind === 'transfer' ? (t.text ?? 'Umbuchung') : txTitle(d, t)}</div><div className="sub">{dayLabel(t.date)}{t.kind === 'transfer' ? '' : txShop(t)} · {t.kind === 'transfer' ? 'Umbuchung' : catLabel(d, t.categoryId)}</div></div>
                 <span className={`amt num ${t.kind === 'income' || (t.kind !== 'transfer' && t.amount < 0) ? 'pos' : ''}`}>{t.kind === 'transfer' ? '' : t.kind === 'income' || t.amount < 0 ? '+' : '−'}{euro(Math.abs(t.amount))}</span>
               </div>
             ))}
           </div>
+          )}
         </div>
       </div>
       {kpi && <KpiSheet d={d} kind={kpi} month={month} onClose={() => setKpi(null)} />}
       {potEdit && <PotSheet d={d} pot={potEdit} onClose={() => setPotEdit(null)} />}
     </>
+  );
+}
+
+/** Drei Startschritte für neue Nutzer; verschwindet, sobald alle erledigt oder ausgeblendet sind */
+function FirstSteps({ d, openEntry, go }: { d: AppData; openEntry: (p: EntryPreset) => void; go: (s: 'bills') => void }) {
+  const steps = [
+    { ok: d.txs.some((t) => t.kind === 'income'), title: 'Einnahme eintragen', sub: 'z. B. dein Gehalt', run: () => openEntry({ mode: 'income' }) },
+    { ok: d.recurring.length > 0, title: 'Fixkosten anlegen', sub: 'z. B. Miete, Strom, Handy', run: () => go('bills') },
+    { ok: d.txs.some((t) => t.kind === 'expense'), title: 'Erste Ausgabe eintragen', sub: 'z. B. der letzte Einkauf', run: () => openEntry({ mode: 'expense' }) }
+  ];
+  if (d.settings['start:hidden'] || steps.every((x) => x.ok)) return null;
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <h2>Erste Schritte <button className="btn sm" onClick={() => setSetting('start:hidden', true)}>Ausblenden</button></h2>
+      {steps.map((x) => (
+        <button key={x.title} className={`startrow ${x.ok ? 'ok' : ''}`} onClick={x.run} disabled={x.ok}>
+          <span className="tick" aria-hidden="true">{x.ok ? '✓' : ''}</span>
+          <span className="grow"><span className="title">{x.title}</span><br /><span className="small muted">{x.ok ? 'erledigt' : x.sub}</span></span>
+          {!x.ok && <span aria-hidden="true">›</span>}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -22,12 +22,12 @@ export function norm(s: string): string {
  * Nutzer zusätzlich je Kategorie hinterlegen (Feld „keywords“).
  */
 const KEYWORDS: Record<string, string[]> = {
-  'lebensmittel getraenke': ['lebensmittel', 'einkauf', 'wocheneinkauf', 'obst', 'gemuese', 'fleisch', 'wurst', 'kaese', 'metzger', 'metzgerei', 'markt', 'wochenmarkt'],
+  'lebensmittel getraenke': ['lebensmittel', 'einkauf', 'wocheneinkauf', 'obst', 'gemuese', 'fleisch', 'wurst', 'kaese', 'metzger', 'metzgerei', 'markt', 'wochenmarkt', 'eiscreme'],
   supermarkt: ['supermarkt', 'discounter', 'wocheneinkauf'],
   baecker: ['brot', 'broetchen', 'semmel', 'brezel', 'breze', 'kuchen', 'baeckerei', 'konditorei', 'torte'],
   getraenke: ['getraenke', 'wasser', 'saft', 'bier', 'wein', 'sprudel', 'getraenkekasten', 'pfand'],
   'drogerie haushalt': ['drogerie'],
-  'koerperpflege kosmetik': ['shampoo', 'duschgel', 'seife', 'zahnpasta', 'zahnbuerste', 'deo', 'creme', 'kosmetik', 'makeup', 'schminke', 'haarwachs', 'haargel', 'haarspray', 'rasierer', 'parfum', 'sonnencreme', 'hygiene', 'nagellack', 'wattepads'],
+  'koerperpflege kosmetik': ['shampoo', 'duschgel', 'seife', 'haarfarbe', 'zahnpasta', 'zahnbuerste', 'deo', 'creme', 'kosmetik', 'makeup', 'schminke', 'haarwachs', 'haargel', 'haarspray', 'rasierer', 'parfum', 'sonnencreme', 'hygiene', 'nagellack', 'wattepads'],
   haushaltsbedarf: ['putzmittel', 'reiniger', 'spuelmittel', 'waschmittel', 'weichspueler', 'toilettenpapier', 'klopapier', 'kuechenrolle', 'taschentuecher', 'muellbeutel', 'schwamm', 'batterien', 'gluehbirne', 'alufolie', 'frischhaltefolie', 'backpapier'],
   friseur: ['friseur', 'frisoer', 'haarschnitt', 'barbier', 'barber'],
   'essen gehen': ['restaurant', 'pizza', 'pizzeria', 'doener', 'imbiss', 'cafe', 'mittagessen', 'abendessen', 'lieferdienst', 'burger', 'eisdiele', 'bar', 'kneipe', 'kantine', 'sushi', 'brunch', 'gaststaette', 'wirtshaus', 'biergarten', 'essen gehen'],
@@ -44,8 +44,8 @@ const KEYWORDS: Record<string, string[]> = {
   'ausfluege eintritte': ['ausflug', 'eintritt', 'zoo', 'tierpark', 'freizeitpark', 'museum', 'schwimmbad', 'freibad', 'hallenbad', 'therme', 'sauna', 'minigolf', 'bowling', 'ausstellung'],
   'kultur veranstaltungen': ['kino', 'konzert', 'theater', 'oper', 'festival', 'veranstaltung', 'kabarett', 'musical', 'stadion', 'show'],
   'sport fitness': ['sport', 'fitness', 'fitnessstudio', 'vereinsbeitrag', 'sportschuhe', 'trikot', 'yoga'],
-  'hobby freizeitbedarf': ['hobby', 'basteln', 'bastelbedarf', 'spiel', 'spiele', 'puzzle', 'wolle', 'naehen', 'angeln', 'modellbau', 'instrument', 'malen'],
-  medien: ['buch', 'buecher', 'zeitschrift', 'zeitung', 'film', 'dvd', 'musik', 'hoerbuch', 'videospiel', 'game'],
+  'hobby freizeitbedarf': ['hobby', 'basteln', 'bastelbedarf', 'spiel', 'spiele', 'brettspiel', 'gesellschaftsspiel', 'kartenspiel', 'puzzle', 'wolle', 'naehen', 'angeln', 'modellbau', 'instrument', 'malen'],
+  medien: ['buch', 'buecher', 'zeitschrift', 'zeitung', 'film', 'dvd', 'musik', 'hoerbuch', 'videospiel', 'game', 'streaming', 'netflix'],
   'urlaub reisen': ['urlaub', 'reise'],
   unterkunft: ['hotel', 'ferienwohnung', 'pension', 'hostel', 'unterkunft', 'camping', 'campingplatz'],
   anreise: ['flug', 'flughafen', 'mietwagen', 'fernbus', 'anreise', 'faehre'],
@@ -96,11 +96,16 @@ function matches(query: string, target: string): number {
 /** Bisherige Beschreibungen/Läden mit ihrer häufigsten Kategorie */
 export interface HistoryItem { text: string; categoryId?: string; count: number; last: string; amount?: number }
 
-export function buildHistory(txs: Transaction[], kind: 'expense' | 'income' = 'expense'): HistoryItem[] {
+/**
+ * field: 'any' = Laden oder Beschreibung (für die Kategoriesuche), 'text' = nur „Wofür?“, 'merchant' = nur „Wo?“.
+ * Beim Laden zählt die Kategorie nur, wenn kein Gegenstand dabeistand: Ein Brettspiel von Amazon
+ * macht Amazon nicht zum Hobby-Laden.
+ */
+export function buildHistory(txs: Transaction[], kind: 'expense' | 'income' = 'expense', field: 'any' | 'text' | 'merchant' = 'any'): HistoryItem[] {
   const map = new Map<string, { text: string; cats: Map<string, number>; count: number; last: string; amount?: number }>();
   for (const t of txs) {
     if (t.deleted || t.kind !== kind) continue;
-    const label = (t.merchant || t.text || '').trim();
+    const label = ((field === 'any' ? t.merchant || t.text : t[field]) || '').trim();
     if (!label || label.length < 2 || /^(abgleich|ausgleich)\b/i.test(label)) continue;
     const key = norm(label);
     if (!key) continue;
@@ -108,7 +113,7 @@ export function buildHistory(txs: Transaction[], kind: 'expense' | 'income' = 'e
     if (!e) { e = { text: label, cats: new Map(), count: 0, last: '' }; map.set(key, e); }
     e.count++;
     if (t.date >= e.last) { e.last = t.date; e.text = label; e.amount = t.amount; }
-    if (t.categoryId) e.cats.set(t.categoryId, (e.cats.get(t.categoryId) ?? 0) + 1);
+    if (t.categoryId && !(field === 'merchant' && t.text)) e.cats.set(t.categoryId, (e.cats.get(t.categoryId) ?? 0) + 1);
   }
   return [...map.values()].map((e) => ({
     text: e.text, count: e.count, last: e.last, amount: e.amount,
@@ -164,7 +169,7 @@ export function suggestCategories(query: string, ctx: Ctx, group: 'expense' | 'i
     const m = matches(query, c.name);
     if (m) { add(c.id, 120 + m * 10 + (c.parentId ? 1 : 0)); direct.add(c.id); }
     for (const k of keywordsOf(c)) {
-      const km = matches(query, k);
+      const km = matches(query, k) || (compound(norm(query), k) ? 1 : 0);
       if (km) add(c.id, 80 + km * 5 + (c.parentId ? 2 : 0), k);
     }
   }
@@ -190,6 +195,9 @@ export function suggestCategories(query: string, ctx: Ctx, group: 'expense' | 'i
     .map(([id, v]) => ({ id, reason: v.reason }));
 }
 
+/** Zusammengesetztes Wort, das auf ein Stichwort endet („Brettspiel“ → „spiel“); der Wortteil davor muss echt sein */
+const compound = (w: string, k: string) => k.length >= 5 && w.length >= k.length + 3 && w.endsWith(k);
+
 /** Wörter eines Textes, die ein Stichwort bzw. einen Kategorienamen eindeutig treffen */
 function keywordCategory(text: string, categories: Category[], group: 'expense' | 'income' | 'bill', skip: string[] = []): string | undefined {
   const words = norm(text).split(' ').filter((w) => w.length >= 3 && !skip.includes(w));
@@ -200,7 +208,7 @@ function keywordCategory(text: string, categories: Category[], group: 'expense' 
     if (c.group !== group || c.archived || c.deleted) continue;
     for (const k of [...keywordsOf(c), norm(c.name)]) {
       if (!k) continue;
-      const hit = k.includes(' ') ? full.includes(` ${k} `) : words.some((w) => w === k || (k.length >= 5 && w.startsWith(k)));
+      const hit = k.includes(' ') ? full.includes(` ${k} `) : words.some((w) => w === k || (k.length >= 5 && w.startsWith(k)) || compound(w, k));
       if (!hit) continue;
       const s = k.length + (c.parentId ? 2 : 0); // spezifischere Treffer bevorzugen
       if (!best || s > best.s) best = { id: c.id, s };
@@ -208,6 +216,9 @@ function keywordCategory(text: string, categories: Category[], group: 'expense' 
   }
   return best?.id;
 }
+
+/** „Sonstiges“ ist keine erkannte Kategorie, sondern der Auffang */
+const UNKNOWN = 'exp-sonstiges';
 
 /**
  * Kategorie zu einer Beschreibung/einem Laden:
@@ -218,7 +229,7 @@ function keywordCategory(text: string, categories: Category[], group: 'expense' 
 export function categoryForText(text: string, history: HistoryItem[], merchants: MerchantRule[], categories?: Category[]): string | undefined {
   const key = norm(text);
   if (!key) return undefined;
-  const exact = history.find((h) => norm(h.text) === key && h.categoryId);
+  const exact = history.find((h) => norm(h.text) === key && h.categoryId && h.categoryId !== UNKNOWN);
   if (exact) return exact.categoryId;
   const t = text.toLowerCase();
   const rule = [...merchants].filter((r) => !r.deleted).sort((a, b) => b.pattern.length - a.pattern.length).find((r) => t.includes(r.pattern));
@@ -227,4 +238,15 @@ export function categoryForText(text: string, history: HistoryItem[], merchants:
     if (kw) return kw;
   }
   return rule?.categoryId;
+}
+
+/**
+ * Kategorie zu „Wofür?“ und „Wo?“: Der Gegenstand entscheidet, der Laden hilft nur, wenn der
+ * Gegenstand nichts verrät. undefined = nicht erkannt (wird als „Sonstiges“ gespeichert).
+ */
+export function categoryForEntry(text: string, shop: string, items: HistoryItem[], shops: HistoryItem[], merchants: MerchantRule[], categories: Category[]): string | undefined {
+  const usable = (id?: string) => (id && id !== UNKNOWN && categories.some((c) => c.id === id && !c.deleted) ? id : undefined);
+  return usable(categoryForText(text, items, merchants, categories))
+    ?? usable(categoryForText(shop, shops, merchants, categories))
+    ?? usable(categoryForText(shop, items, merchants, categories));
 }

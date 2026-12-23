@@ -161,3 +161,22 @@ export function potPlan(pot: Pot, balance: Cents, month: Month, opts: { paidThis
   if (level === 'ok' && shortfall > target * 0.02) level = 'warn'; // Rate reicht bis zur Fälligkeit nicht ganz
   return { target, soll, next: addMonths(month, toNext), forecast, shortfall, fill, level, surplus: Math.max(0, balance - target) };
 }
+
+/**
+ * Was gibt es auf der Monatsseite zu zeigen? Zählt vorhandene Buchungen, nicht Summen: Eine reine Entnahme
+ * oder Kauf und Erstattung in gleicher Höhe sind auch Daten. Kacheln vergleichen sechs Monate.
+ */
+export function overviewShows(month: Month, txs: Transaction[]) {
+  const from = addMonths(month, -5), prev = addMonths(month, -1);
+  const w = txs.filter((t) => !t.deleted && t.month >= from && t.month <= month);
+  const has = (f: (t: Transaction) => boolean) => w.some(f);
+  const pots = has((t) => t.kind === 'bill' && !!t.potId);
+  const transfers = has((t) => t.kind === 'transfer');
+  return {
+    income: has((t) => t.kind === 'income'),
+    expenses: has((t) => t.kind === 'expense'),
+    fix: has((t) => t.kind === 'bill' && !t.potId),
+    pots, transfers, save: pots || transfers,
+    trend: has((t) => t.kind === 'expense' && t.month >= prev)
+  };
+}

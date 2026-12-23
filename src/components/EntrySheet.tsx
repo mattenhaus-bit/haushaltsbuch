@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Transaction } from '../db/schema';
 import * as A from '../db/actions';
 import { addMonths, budgetMonthForIncome, monthLabel, today } from '../lib/dates';
@@ -7,40 +7,47 @@ import { centsToInput, euro, parseEuro } from '../lib/money';
 import { topCategories, type AppData } from '../data';
 import { CategoryPicker, Field, Sheet } from './ui';
 import { SuggestList } from './pickers';
-import { buildHistory, catPath, categoryForText, suggestTexts, type HistoryItem } from '../lib/suggest';
+import { buildHistory, catPath, categoryForEntry, suggestTexts, type HistoryItem } from '../lib/suggest';
+import { noteSaveTime } from '../lib/saveTime';
 
-export type EntryMode = 'expense' | 'trip' | 'income' | 'transfer';
+export type EntryMode = 'expense' | 'income' | 'transfer';
 
 interface Props {
   d: AppData;
   mode?: EntryMode;
   edit?: Transaction;
   preset?: Partial<{ from: string; to: string; amount: number; text: string }>;
+  /** Kennung der laufenden Einführung: neue Ausgabe ist eine Beispielbuchung */
+  example?: string;
   onClose: () => void;
   onSaved: (msg: string) => void;
 }
 
-export function EntrySheet({ d, mode: initialMode = 'expense', edit, preset, onClose, onSaved }: Props) {
+export function EntrySheet({ d, mode: initialMode = 'expense', edit, preset, example, onClose, onSaved }: Props) {
+  const [deleting, onceDelete, deleteError] = useOnce();
   const editMode: EntryMode | undefined = edit
     ? edit.kind === 'income' ? 'income' : edit.kind === 'transfer' ? 'transfer' : 'expense'
     : undefined;
   const [mode, setMode] = useState<EntryMode>(editMode ?? initialMode);
-  const title = edit ? (edit.kind === 'bill' ? 'Fixkosten bearbeiten' : 'Buchung bearbeiten') : 'Neue Buchung';
+  const title = edit ? (edit.kind === 'bill' ? 'Fixkosten bearbeiten' : 'Buchung bearbeiten') : mode === 'transfer' ? 'Umbuchung' : 'Neue Buchung';
   return (
     <Sheet title={title} onClose={onClose}>
-      {!edit && (
+      {!edit && mode !== 'transfer' && (
         <div className="seg" style={{ marginBottom: 14 }}>
-          {([['expense', 'Ausgabe'], ['trip', 'Einkauf'], ['income', 'Einnahme'], ['transfer', 'Umbuchung']] as const).map(([m, l]) => (
-            <button key={m} className={mode === m ? 'on' : ''} onClick={() => setMode(m)}>{l}</button>
+          {([['expense', 'Ausgabe'], ['income', 'Einnahme']] as const).map(([m, l]) => (
+            <button key={m} className={mode === m ? 'on' : ''} aria-pressed={mode === m} onClick={() => setMode(m)}>{l}</button>
           ))}
         </div>
       )}
-      {mode === 'expense' && <ExpenseForm d={d} edit={edit} onDone={onSaved} />}
-      {mode === 'trip' && <TripForm d={d} onDone={onSaved} />}
+      {mode === 'expense' && <ExpenseForm d={d} edit={edit} example={example} onDone={onSaved} />}
       {mode === 'income' && <IncomeForm d={d} edit={edit} onDone={onSaved} />}
       {mode === 'transfer' && <TransferForm d={d} edit={edit} preset={preset} onDone={onSaved} />}
+      {!edit && mode !== 'transfer' && (
+        <button type="button" className="linkbtn quiet" onClick={() => setMode('transfer')}>⇄ Geld zwischen eigenen Konten verschieben</button>
+      )}
+      <SaveError text={deleteError} />
       {edit && (
-        <button className="btn danger block" style={{ marginTop: 10 }} onClick={async () => { await A.deleteTx(edit.id); onSaved('Gelöscht'); }}>
+        <button className="btn danger block" style={{ marginTop: 10 }} disabled={deleting} onClick={() => onceDelete(async () => { await A.deleteTx(edit.id); onSaved('Gelöscht'); })}>
           Löschen
         </button>
       )}
@@ -48,56 +55,99 @@ export function EntrySheet({ d, mode: initialMode = 'expense', edit, preset, onC
   );
 }
 
-function AmountField({ value, onChange, autoFocus }: { value: string; onChange: (v: string) => void; autoFocus?: boolean }) {
+/**
+ * Speichern nur einmal gleichzeitig: Wer mehrfach tippt (langsames Gerät, Tastatur schließt sich),
+ * erzeugt sonst mehrere gleiche Buchungen. Der Knopf zeigt „Speichert …“, bis es fertig ist.
+ */
+function useOnce(): [boolean, (fn: () => Promise<void>) => void, string | null] {
+  const running = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (fn: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError(null);
+    const start = performance.now();
+    try {
+      await fn();
+      noteSaveTime(performance.now() - start);
+    } catch (e) {
+      console.error(e);
+      setError(e instanceof Error && e.message ? e.message : 'Unbekannter Fehler');
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  };
+  return [busy, run, error];
+}
+
+function SaveError({ text }: { text: string | null }) {
+  return text ? <p className="small neg" role="alert">Das hat nicht geklappt. Deine Eingaben sind noch da – bitte noch einmal versuchen. ({text})</p> : null;
+}
+
+/** Eingabetaste springt zum nächsten Feld, statt halb fertig zu speichern */
+const enterTo = (selector: string) => (e: KeyboardEvent<HTMLInputElement>) => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.currentTarget.closest('form')?.querySelector<HTMLElement>(selector)?.focus();
+};
+
+function AmountField({ value, onChange, autoFocus, next, label }: { value: string; onChange: (v: string) => void; autoFocus?: boolean; next?: string; label?: string }) {
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => { if (autoFocus) setTimeout(() => ref.current?.focus(), 50); }, [autoFocus]);
   const parsed = parseEuro(value);
   return (
-    <div className="amountbox">
+    <div className="amountbox" data-tour="amount">
+      {label && <div className="small muted" style={{ textAlign: 'center' }}>{label}</div>}
       <input ref={ref} className="amount num" inputMode="decimal" placeholder="0,00 €" value={value}
-        onChange={(e) => onChange(e.target.value)} aria-label="Betrag" />
+        onChange={(e) => onChange(e.target.value)} aria-label="Betrag" enterKeyHint={next ? 'next' : undefined} onKeyDown={next ? enterTo(next) : undefined} />
       {value && parsed === null && <div className="small neg" style={{ textAlign: 'center' }}>Betrag nicht lesbar</div>}
     </div>
   );
 }
 
-/** Ein Teil eines aufgeteilten Bons */
-export interface SplitPart { amount: string; categoryId?: string }
+/** Ein weiterer Posten auf demselben Bon */
+export interface SplitPart { amount: string; text?: string; categoryId?: string; touched?: boolean }
 
 /**
- * Bon aufteilen: Teilbeträge mit eigener Kategorie; der Rest bleibt bei der Hauptkategorie.
- * Beispiel: Wocheneinkauf 54 €, davon 8 € Drogerie → 46 € Lebensmittel + 8 € Drogerie.
+ * Gemischter Bon: weitere Posten mit eigenem Betrag; der Rest bleibt bei der Hauptkategorie.
+ * Beispiel: Wocheneinkauf 54 €, davon 8 € Klopapier → 46 € Lebensmittel + 8 € Haushaltsbedarf.
  */
 function SplitEditor({ d, total, mainCat, parts, onChange, history }: {
   d: AppData; total: number | null; mainCat?: string; parts: SplitPart[]; onChange: (p: SplitPart[]) => void; history: HistoryItem[];
 }) {
-  const [pickFor, setPickFor] = useState<number | null>(parts.findIndex((p) => !p.categoryId));
+  const [pickFor, setPickFor] = useState<number | null>(null);
   const used = parts.reduce((s, p) => s + (parseEuro(p.amount) ?? 0), 0);
   const rest = (total ?? 0) - used;
   const set = (i: number, patch: Partial<SplitPart>) => onChange(parts.map((p, k) => (k === i ? { ...p, ...patch } : p)));
+  const icon = (id: string) => d.catById.get(id)?.icon ?? d.catById.get(d.catById.get(id)?.parentId ?? '')?.icon ?? '';
   return (
     <div className="split">
-      <div className="splithead"><b>Bon aufteilen</b><button type="button" className="btn sm" onClick={() => onChange([])}>Nicht aufteilen</button></div>
+      <div className="splithead"><b>Was war noch auf dem Bon?</b></div>
       {parts.map((p, i) => (
         <div key={i} className="splitpart">
           <div className="splitrow">
-            <span className="small muted">davon</span>
-            <input className="input num" inputMode="decimal" placeholder="0,00" aria-label={`Teilbetrag ${i + 1}`} value={p.amount} onChange={(e) => set(i, { amount: e.target.value })} />
-            <button type="button" className={`catchip ${p.categoryId ? '' : 'empty'}`} onClick={() => setPickFor(pickFor === i ? null : i)}>
-              {p.categoryId ? `${d.catById.get(p.categoryId)?.icon ?? d.catById.get(d.catById.get(p.categoryId)?.parentId ?? '')?.icon ?? ''} ${d.catById.get(p.categoryId)?.name ?? ''}` : 'Kategorie wählen'}
-            </button>
-            <button type="button" className="xbtn" aria-label="Teil entfernen" onClick={() => onChange(parts.filter((_, k) => k !== i))}>✕</button>
+            <input className="input" placeholder="z. B. Klopapier" aria-label={`Posten ${i + 1}: Wofür?`} autoComplete="off" value={p.text ?? ''} onKeyDown={enterTo(`#part-${i}`)}
+              onChange={(e) => set(i, { text: e.target.value, ...(p.touched ? {} : { categoryId: categoryForEntry(e.target.value, '', history, [], d.merchants, d.categories) }) })} />
+            <input id={`part-${i}`} className="input num" inputMode="decimal" placeholder="0,00" aria-label={`Posten ${i + 1}: Betrag`} value={p.amount} onKeyDown={enterTo('[data-tour=save]')} onChange={(e) => set(i, { amount: e.target.value })} />
+            <button type="button" className="xbtn" aria-label={`Posten ${i + 1} entfernen`} onClick={() => { onChange(parts.filter((_, k) => k !== i)); setPickFor(null); }}>✕</button>
           </div>
+          <button type="button" className={`catchip ${p.categoryId ? '' : 'empty'}`} onClick={() => setPickFor(pickFor === i ? null : i)}>
+            {p.categoryId ? <>{icon(p.categoryId)} {d.catById.get(p.categoryId)?.name} <span className="small muted">· ändern</span></> : 'Kategorie wählen'}
+          </button>
           {pickFor === i && (
             <CategoryPicker d={d} group="expense" value={p.categoryId} history={history} showSelected={false}
-              top={topCategories(d, 'expense', 6)} onChange={(id) => { set(i, { categoryId: id }); setPickFor(null); }} />
+              top={topCategories(d, 'expense', 6)} onChange={(id) => { set(i, { categoryId: id, touched: true }); setPickFor(null); }} />
           )}
         </div>
       ))}
-      <button type="button" className="btn sm" onClick={() => { onChange([...parts, { amount: '' }]); setPickFor(parts.length); }}>+ weiterer Teil</button>
-      <div className={`splitrest ${rest < 0 ? 'neg' : ''}`}>
-        {rest < 0 ? `Die Teile sind ${euro(-rest)} mehr als der Gesamtbetrag.`
-          : <>Rest <b className="num">{euro(rest)}</b> → {mainCat ? catPath(d.catById.get(mainCat), d.catById) : 'Sonstiges'}</>}
+      <button type="button" className="btn sm" onClick={() => onChange([...parts, { amount: '' }])}>+ Weiterer Posten</button>
+      <div className={`splitrest ${rest < 0 ? 'neg' : ''}`} aria-live="polite">
+        {total === null ? 'Trag oben den Gesamtbetrag vom Bon ein.'
+          : rest < 0 ? `Die Posten sind ${euro(-rest)} mehr als der Gesamtbetrag.`
+            : <>Rest <b className="num">{euro(rest)}</b> → {mainCat ? catPath(d.catById.get(mainCat), d.catById) : 'Sonstiges'}</>}
       </div>
     </div>
   );
@@ -105,16 +155,20 @@ function SplitEditor({ d, total, mainCat, parts, onChange, history }: {
 
 /** Gültige Teile (Betrag > 0 und Kategorie) und Rest; null, wenn die Aufteilung so nicht geht */
 function splitResult(total: number | null, parts: SplitPart[]) {
-  if (!parts.length) return { ok: true, parts: [] as { amount: number; categoryId: string }[], rest: total ?? 0 };
-  const list = parts.map((p) => ({ amount: parseEuro(p.amount) ?? 0, categoryId: p.categoryId }));
+  type Part = { amount: number; categoryId: string; text?: string };
+  if (!parts.length) return { ok: true, parts: [] as Part[], rest: total ?? 0 };
+  const list = parts.map((p) => ({ amount: parseEuro(p.amount) ?? 0, categoryId: p.categoryId, text: p.text }));
   const ok = total !== null && list.every((p) => p.amount > 0 && !!p.categoryId) && list.reduce((s, p) => s + p.amount, 0) <= total;
-  return { ok, parts: list as { amount: number; categoryId: string }[], rest: (total ?? 0) - list.reduce((s, p) => s + p.amount, 0) };
+  return { ok, parts: list as Part[], rest: (total ?? 0) - list.reduce((s, p) => s + p.amount, 0) };
 }
 
-function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDone: (m: string) => void }) {
+function ExpenseForm({ d, edit, example, onDone }: { d: AppData; edit?: Transaction; example?: string; onDone: (m: string) => void }) {
+  const [saving, once, error] = useOnce();
   const [amount, setAmount] = useState(edit ? centsToInput(edit.amount) : '');
   const [cat, setCat] = useState<string | undefined>(edit?.categoryId);
-  const [text, setText] = useState(edit?.text ?? edit?.merchant ?? '');
+  const [text, setText] = useState(edit?.text ?? '');
+  const [shop, setShop] = useState(edit?.merchant ?? '');
+  const [done, setDone] = useState({ count: 0, sum: 0, last: '' }); // „Speichern und nächster Laden“
   const [date, setDate] = useState(edit?.date ?? today());
   const [potId, setPotId] = useState(edit?.potId ?? '');
   const [catTouched, setCatTouched] = useState(!!edit);
@@ -122,8 +176,16 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
   const [parts, setParts] = useState<SplitPart[]>([]);
   const top = useMemo(() => topCategories(d, 'expense', 8), [d]);
   const history = useMemo(() => buildHistory(d.txs, 'expense'), [d.txs]);
-  const [textFocus, setTextFocus] = useState(false);
-  const textHits = useMemo(() => (textFocus ? suggestTexts(text, history, d.merchants, 5) : []), [textFocus, text, history, d.merchants]);
+  const items = useMemo(() => buildHistory(d.txs, 'expense', 'text'), [d.txs]);
+  const shops = useMemo(() => buildHistory(d.txs, 'expense', 'merchant'), [d.txs]);
+  const [focus, setFocus] = useState<'text' | 'shop' | null>(null);
+  const textHits = useMemo(() => (focus === 'text' ? suggestTexts(text, items, [], 4) : []), [focus, text, items]);
+  const shopHits = useMemo(() => (focus === 'shop' ? suggestTexts(shop, shops, d.merchants, 4) : []), [focus, shop, shops, d.merchants]);
+  // Schnellwahl: die eigenen häufigsten Läden zuerst
+  const quickShops = useMemo(() => {
+    const count = new Map(shops.map((x) => [x.text.toLowerCase(), x.count]));
+    return d.merchants.filter((m) => m.quick).map((m) => m.label).sort((a, b) => (count.get(b.toLowerCase()) ?? 0) - (count.get(a.toLowerCase()) ?? 0)).slice(0, 5);
+  }, [shops, d.merchants]);
   const isBill = edit?.kind === 'bill';
   const cents = parseEuro(amount);
   const split = splitResult(cents, parts);
@@ -135,23 +197,23 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
   const [dayAll, setDayAll] = useState(false);
   const [priceAll, setPriceAll] = useState(false);
 
-  // Kategorie aus „Was / wo?“ ableiten: frühere Buchungen, Gegenstand (Stichwort), Laden
+  // Kategorie ableiten: Der Gegenstand entscheidet, der Laden hilft nach
   useEffect(() => {
     if (catTouched) return;
-    setCat(text.trim() ? categoryForText(text, history, d.merchants, d.categories) : undefined);
-  }, [text, catTouched, d.merchants, d.categories, history]);
+    setCat(categoryForEntry(text, shop, items, shops, d.merchants, d.categories));
+  }, [text, shop, catTouched, d.merchants, d.categories, items, shops]);
 
   const pickText = (h: HistoryItem) => {
     setText(h.text);
     if (!catTouched && h.categoryId) setCat(h.categoryId);
-    if (!amount && h.amount) setAmount(centsToInput(h.amount));
   };
   const chooseCat = (c: string) => { setCat(c); setCatTouched(true); setPicking(false); };
 
-  const save = async () => {
+  const save = async (more = false) => {
     if (cents === null || cents === 0) return;
+    let msg = `${euro(cents)} gespeichert`;
     if (edit) {
-      await A.updateTx(edit.id, { amount: cents, categoryId: cat, text: text || undefined, date, ...(isBill ? {} : { potId: potId || undefined }) });
+      await A.updateTx(edit.id, { amount: cents, categoryId: cat, text: text.trim() || undefined, date, ...(isBill ? {} : { merchant: shop.trim() || undefined, potId: potId || undefined }) });
       const notes: string[] = [];
       if (rec && dayChanged && dayAll) {
         await A.saveRecurring({ ...rec, dueDay: day });
@@ -162,24 +224,38 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
         notes.push(`Betrag ab ${monthLabel(edit.month)} ${euro(cents)}`);
       }
       onDone(notes.length ? `Gespeichert · ${notes.join(' · ')}` : 'Gespeichert');
-    } else if (parts.length) {
-      if (!split.ok) return;
-      await A.addSplit({ date, text, potId: potId || undefined, parts: [...(split.rest > 0 ? [{ amount: split.rest, categoryId: cat ?? 'exp-sonstiges' }] : []), ...split.parts] });
-      onDone(`${euro(cents)} gespeichert · aufgeteilt in ${split.parts.length + (split.rest > 0 ? 1 : 0)} Teile`);
-    } else {
-      await A.addExpense({ amount: cents, categoryId: cat ?? 'exp-sonstiges', text, date, potId: potId || undefined });
-      onDone(`${euro(cents)} gespeichert`);
+      return;
     }
+    if (!split.ok) return;
+    try {
+      if (parts.length) {
+        await A.addSplit({ example, date, merchant: shop, potId: potId || undefined, parts: [...(split.rest > 0 ? [{ amount: split.rest, categoryId: cat ?? 'exp-sonstiges', text }] : []), ...split.parts] });
+        msg += ` · auf ${split.parts.length + (split.rest > 0 ? 1 : 0)} Posten verteilt`;
+      } else {
+        await A.addExpense({ example, amount: cents, categoryId: cat ?? 'exp-sonstiges', text, merchant: shop, date, potId: potId || undefined });
+      }
+    } catch (e) {
+      if (!(e instanceof A.ExampleEnded)) throw e;
+      onDone('Beispiel nicht gespeichert – die Einführung wurde beendet.');
+      return;
+    }
+    if (!more) { onDone(msg); return; }
+    setDone((p) => ({ count: p.count + 1, sum: p.sum + cents, last: `${euro(cents)}${shop.trim() ? ` bei ${shop.trim()}` : ''}` }));
+    setAmount(''); setText(''); setShop(''); setCat(undefined); setCatTouched(false); setPicking(false); setParts([]);
   };
+  const canSave = cents !== null && cents !== 0 && (parts.length === 0 || split.ok);
   const catLine = cat ? catPath(d.catById.get(cat), d.catById) : undefined;
   const catIcon = cat ? (d.catById.get(cat)?.icon ?? d.catById.get(d.catById.get(cat)?.parentId ?? '')?.icon ?? '') : '';
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <AmountField value={amount} onChange={setAmount} autoFocus={!edit} />
-      <div className="field">
-        <label htmlFor="exp-text">{isBill ? 'Bezeichnung' : 'Was / wo?'}</label>
-        <input id="exp-text" className="input" value={text} autoComplete="off" onChange={(e) => { setText(e.target.value); if (!e.target.value.trim() && !edit) setCatTouched(false); }}
-          onFocus={() => setTextFocus(true)} onBlur={() => setTextFocus(false)} placeholder={isBill ? '' : 'z. B. Aldi, Kino, Shampoo, Geschenk …'} />
+    <form onSubmit={(e) => { e.preventDefault(); once(() => save()); }}>
+      <div aria-live="polite">
+        {done.count > 0 && <div className="note saved">✓ {done.last} gespeichert{done.count > 1 ? ` · ${done.count} Käufe, zusammen ${euro(done.sum)}` : ''}. Jetzt der nächste:</div>}
+      </div>
+      <AmountField key={done.count} value={amount} onChange={setAmount} autoFocus={!edit} next="#exp-text" label={parts.length ? 'Gesamtbetrag vom Bon' : undefined} />
+      <div className="field" data-tour="what">
+        <label htmlFor="exp-text">{isBill ? 'Bezeichnung' : 'Wofür?'}</label>
+        <input id="exp-text" className="input" enterKeyHint="next" onKeyDown={enterTo(isBill ? '[data-tour=save]' : '#exp-shop')} value={text} autoComplete="off" onChange={(e) => { setText(e.target.value); if (!e.target.value.trim() && !shop.trim() && !edit) setCatTouched(false); }}
+          onFocus={() => setFocus('text')} onBlur={() => setFocus(null)} placeholder={isBill ? '' : 'z. B. Wocheneinkauf, Schuhe, Kino'} />
         {!isBill && (
           <SuggestList label="Frühere Eingaben" items={textHits} onPick={pickText} render={(h) => (
             <>
@@ -192,12 +268,23 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
         )}
       </div>
       {!isBill && (
-        <div className="field">
+        <div className="field" data-tour="where">
+          <label htmlFor="exp-shop">Wo? <span className="muted">(optional)</span></label>
+          <input id="exp-shop" className="input" value={shop} autoComplete="off" enterKeyHint="done" onKeyDown={enterTo('[data-tour=save]')} onChange={(e) => setShop(e.target.value)}
+            onFocus={() => setFocus('shop')} onBlur={() => setFocus(null)} placeholder="z. B. Aldi, Amazon" />
+          <SuggestList label="Läden" items={shopHits} onPick={(h) => setShop(h.text)} render={(h) => <span>{h.text}</span>} />
+          {!edit && !shop && quickShops.length > 0 && (
+            <div className="chips shopchips">{quickShops.map((l) => <button type="button" key={l} className="chip" onClick={() => setShop(l)}>{l}</button>)}</div>
+          )}
+        </div>
+      )}
+      {!isBill && (
+        <div className="field" data-tour="category">
           <label>{parts.length ? 'Kategorie für den Rest' : 'Kategorie'}</label>
           {!picking && (
             <button type="button" className={`catchosen ${cat ? '' : 'empty'}`} onClick={() => setPicking(true)}>
               {cat ? <><span className="ic">{catIcon}</span><span className="grow">{catLine}</span><span className="small">{catTouched ? 'ändern' : 'erkannt · ändern'}</span></>
-                : <><span className="ic">📂</span><span className="grow">{text.trim() ? 'Nicht erkannt – Kategorie wählen' : 'Kategorie wählen'}</span><span className="small">wird sonst „Sonstiges“</span></>}
+                : <><span className="ic">📂</span><span className="grow">{text.trim() || shop.trim() ? 'Nicht erkannt – Kategorie wählen' : 'Kategorie wählen'}</span><span className="small">wird sonst „Sonstiges“</span></>}
             </button>
           )}
           {picking && (
@@ -208,9 +295,9 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
           )}
         </div>
       )}
-      {!edit && !isBill && (parts.length > 0
-        ? <SplitEditor d={d} total={cents} mainCat={cat} parts={parts} onChange={setParts} history={history} />
-        : <button type="button" className="linkbtn" onClick={() => setParts([{ amount: '' }])}>✂︎ Bon aufteilen (z. B. Lebensmittel + Drogerie)</button>)}
+      {!edit && !isBill && <div data-tour="split">{parts.length > 0
+        ? <SplitEditor d={d} total={cents} mainCat={cat} parts={parts} onChange={setParts} history={items} />
+        : <button type="button" className="linkbtn" onClick={() => setParts([{ amount: '' }])}>+ Noch etwas anderes auf dem Bon?</button>}</div>}
       <div className="flex">
         <div className="grow"><Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field></div>
         {!isBill && d.pots.length > 0 && (
@@ -244,113 +331,15 @@ function ExpenseForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDo
         </div>
       )}
       {potId && <div className="note">Wird aus dem Topf bezahlt und belastet den Monat nicht. Geld dafür vom Tagesgeld holen.</div>}
-      <button className="btn primary block" disabled={cents === null || cents === 0 || (parts.length > 0 && !split.ok)}>Speichern</button>
-    </form>
-  );
-}
-
-interface TripRow { merchant: string; amount: string; categoryId?: string; parts?: SplitPart[] }
-
-function TripForm({ d, onDone }: { d: AppData; onDone: (m: string) => void }) {
-  const [date, setDate] = useState(today());
-  const [rows, setRows] = useState<TripRow[]>([{ merchant: '', amount: '' }]);
-  const quick = d.merchants.filter((m) => m.quick);
-  const history = useMemo(() => buildHistory(d.txs, 'expense'), [d.txs]);
-  const [focusRow, setFocusRow] = useState<number | null>(null);
-  const [catRow, setCatRow] = useState<number | null>(null);
-  const catOf = (r: TripRow) => r.categoryId ?? (r.merchant.trim() ? categoryForText(r.merchant, history, d.merchants, d.categories) : undefined);
-  const set = (i: number, patch: Partial<TripRow>) => setRows(rows.map((r, k) => (k === i ? { ...r, ...patch } : r)));
-  const total = rows.reduce((s, r) => s + (parseEuro(r.amount) ?? 0), 0);
-  const valid = rows.filter((r) => r.merchant.trim() && (parseEuro(r.amount) ?? 0) !== 0);
-  const splitsOk = valid.every((r) => !r.parts?.length || splitResult(parseEuro(r.amount), r.parts).ok);
-  const last = rows[rows.length - 1];
-  const amountRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const [focusIdx, setFocusIdx] = useState<number | null>(null);
-  // Fokus direkt nach dem Rendern setzen, damit sofortiges Tippen nicht verloren geht
-  useLayoutEffect(() => {
-    if (focusIdx !== null) { amountRefs.current[focusIdx]?.focus(); setFocusIdx(null); }
-  }, [focusIdx, rows]);
-
-  const pickMerchant = (label: string) => {
-    const idx = last.merchant ? rows.length : rows.length - 1;
-    const next = last.merchant ? [...rows, { merchant: label, amount: '' }] : rows.map((r, k) => (k === idx ? { ...r, merchant: label } : r));
-    setRows(next);
-    setFocusIdx(idx);
-  };
-  const save = async () => {
-    if (!valid.length) return;
-    if (!splitsOk) return;
-    const out: { merchant: string; amount: number; categoryId?: string; splitId?: string }[] = [];
-    valid.forEach((r, i) => {
-      const merchant = r.merchant.trim(), total = parseEuro(r.amount)!;
-      if (!r.parts?.length) { out.push({ merchant, amount: total, categoryId: catOf(r) }); return; }
-      const sp = splitResult(total, r.parts), splitId = `split-${Date.now()}-${i}`;
-      if (sp.rest > 0) out.push({ merchant, amount: sp.rest, categoryId: catOf(r), splitId });
-      for (const p of sp.parts) out.push({ merchant, amount: p.amount, categoryId: p.categoryId, splitId });
-    });
-    await A.addTrip(date, out);
-    onDone(`Einkauf ${euro(total)} gespeichert`);
-  };
-  return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <Field label="Laden antippen">
-        <div className="chips">
-          {quick.map((m) => <button type="button" key={m.id} className="chip" onClick={() => pickMerchant(m.label)}>{m.label}</button>)}
-        </div>
-      </Field>
-      <div className="field">
-        <label>Läden & Beträge</label>
-        {rows.map((r, i) => {
-          const c = catOf(r);
-          const hits = focusRow === i ? suggestTexts(r.merchant, history, d.merchants, 5) : [];
-          return (
-            <div key={i}>
-              <div className="tripRow">
-                <input className="input" placeholder="Laden" aria-label={`Laden ${i + 1}`} autoComplete="off" value={r.merchant}
-                  onFocus={() => setFocusRow(i)} onBlur={() => setFocusRow(null)}
-                  onChange={(e) => set(i, { merchant: e.target.value, categoryId: undefined })} />
-                <input ref={(el) => { amountRefs.current[i] = el; }} className="input num" inputMode="decimal" placeholder="0,00" aria-label={`Betrag ${i + 1}`} value={r.amount} onChange={(e) => set(i, { amount: e.target.value })} />
-                <button type="button" className="xbtn" aria-label="Zeile entfernen" onClick={() => setRows(rows.length > 1 ? rows.filter((_, k) => k !== i) : [{ merchant: '', amount: '' }])}>✕</button>
-              </div>
-              <SuggestList label="Läden" items={hits} onPick={(h) => { set(i, { merchant: h.text, categoryId: undefined }); setFocusIdx(i); }} render={(h) => (
-                <>
-                  <span className="stack2">
-                    <span>{h.text}</span>
-                    <span className="small muted">{h.categoryId ? catPath(d.catById.get(h.categoryId), d.catById) : ''}</span>
-                  </span>
-                </>
-              )} />
-              {r.merchant.trim() && (
-                <div className="tripCat">
-                  → {c ? catPath(d.catById.get(c), d.catById) : 'Sonstiges'}
-                  <button type="button" onClick={() => setCatRow(catRow === i ? null : i)}>{catRow === i ? 'fertig' : 'ändern'}</button>
-                  {!r.parts?.length && <button type="button" onClick={() => set(i, { parts: [{ amount: '' }] })}>✂︎ aufteilen</button>}
-                </div>
-              )}
-              {r.parts && r.parts.length > 0 && (
-                <SplitEditor d={d} total={parseEuro(r.amount)} mainCat={c} parts={r.parts} onChange={(p) => set(i, { parts: p })} history={history} />
-              )}
-              {catRow === i && (
-                <div style={{ marginBottom: 10 }}>
-                  <CategoryPicker d={d} group="expense" value={c} history={history} onChange={(id) => { set(i, { categoryId: id }); setCatRow(null); }} />
-                </div>
-              )}
-            </div>
-          );
-        })}
-        <button type="button" className="btn sm" onClick={() => setRows([...rows, { merchant: '', amount: '' }])}>+ weiterer Laden</button>
-      </div>
-      <Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-      <div className="flex" style={{ justifyContent: 'space-between', margin: '4px 2px 12px' }}>
-        <span className="muted">Summe</span><strong className="num">{euro(total)}</strong>
-      </div>
-      <p className="small muted" style={{ marginTop: -6 }}>Die Kategorie wird am Laden erkannt – auch an deinen früheren Einkäufen. Mit „ändern“ lässt sie sich anpassen, mit „aufteilen“ ein Bon auf mehrere Kategorien verteilen.</p>
-      <button className="btn primary block" disabled={!valid.length || !splitsOk}>Einkauf speichern</button>
+      <SaveError text={error} />
+      <button className="btn primary block" data-tour="save" disabled={saving || !canSave}>{saving ? 'Speichert …' : 'Speichern'}</button>
+      {!edit && <button type="button" className="btn block" style={{ marginTop: 8 }} disabled={saving || !canSave} onClick={() => once(() => save(true))}>Speichern und nächster Laden</button>}
     </form>
   );
 }
 
 function IncomeForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDone: (m: string) => void }) {
+  const [saving, once, error] = useOnce();
   const shift = (d.settings.incomeShiftDay as number) ?? 25;
   const [amount, setAmount] = useState(edit ? centsToInput(edit.amount) : '');
   const [cat, setCat] = useState<string | undefined>(edit?.categoryId ?? 'inc-gehalt');
@@ -371,7 +360,7 @@ function IncomeForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDon
     onDone(edit ? 'Gespeichert' : `Einnahme ${euro(cents)} für ${monthLabel(m)}`);
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <form onSubmit={(e) => { e.preventDefault(); once(save); }}>
       <AmountField value={amount} onChange={setAmount} autoFocus={!edit} />
       {!edit && last !== undefined && !amount && (
         <button type="button" className="btn sm" style={{ marginBottom: 10 }} onClick={() => setAmount(centsToInput(last))}>Wie zuletzt: {euro(last)}</button>
@@ -389,12 +378,14 @@ function IncomeForm({ d, edit, onDone }: { d: AppData; edit?: Transaction; onDon
         </div>
       </div>
       {auto !== date.slice(0, 7) && month === null && <p className="small muted" style={{ marginTop: -6 }}>Eingang ab dem {shift}. → zählt automatisch für den Folgemonat.</p>}
-      <button className="btn primary block" disabled={cents === null || cents === 0}>Speichern</button>
+      <SaveError text={error} />
+      <button className="btn primary block" disabled={saving || cents === null || cents === 0}>{saving ? 'Speichert …' : 'Speichern'}</button>
     </form>
   );
 }
 
 function TransferForm({ d, edit, preset, onDone }: { d: AppData; edit?: Transaction; preset?: Props['preset']; onDone: (m: string) => void }) {
+  const [saving, once, error] = useOnce();
   const giro = d.budgetAcc ?? d.accounts[0]?.id;
   const [from, setFrom] = useState(edit?.accountId ?? preset?.from ?? giro);
   const [to, setTo] = useState(edit?.toAccountId ?? preset?.to ?? d.accounts.find((a) => a.kind === 'depot')?.id ?? '');
@@ -411,7 +402,7 @@ function TransferForm({ d, edit, preset, onDone }: { d: AppData; edit?: Transact
     onDone('Umbuchung gespeichert');
   };
   return (
-    <form onSubmit={(e) => { e.preventDefault(); save(); }}>
+    <form onSubmit={(e) => { e.preventDefault(); once(save); }}>
       <AmountField value={amount} onChange={setAmount} autoFocus={!edit && !preset?.amount} />
       <div className="flex">
         <div className="grow"><Field label="Von"><select className="input" value={from} onChange={(e) => setFrom(e.target.value)}>{d.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field></div>
@@ -428,7 +419,8 @@ function TransferForm({ d, edit, preset, onDone }: { d: AppData; edit?: Transact
       <Field label="Notiz (optional)"><input className="input" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <Field label="Datum"><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
       <p className="small muted">Umbuchungen verschieben Geld zwischen deinen Konten. Sie sind weder Einnahme noch Ausgabe.</p>
-      <button className="btn primary block" disabled={cents === null || cents <= 0 || from === to}>Speichern</button>
+      <SaveError text={error} />
+      <button className="btn primary block" disabled={saving || cents === null || cents <= 0 || from === to}>{saving ? 'Speichert …' : 'Speichern'}</button>
     </form>
   );
 }

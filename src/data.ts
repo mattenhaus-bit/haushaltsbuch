@@ -48,6 +48,11 @@ export function catLabel(d: AppData, id?: string): string {
   return p ? `${p.name} · ${c.name}` : c.name;
 }
 
+/** Titel einer Buchung: Wofür, sonst Wo, sonst Kategorie */
+export const txTitle = (d: AppData, t: Transaction): string => t.text || t.merchant || catLabel(d, t.categoryId);
+/** „bei Aldi“, wenn der Laden nicht schon der Titel ist */
+export const txShop = (t: Transaction): string => (t.text && t.merchant ? ` · bei ${t.merchant}` : '');
+
 export function catIcon(d: AppData, id?: string): string {
   const c = id ? d.catById.get(id) : undefined;
   if (!c) return '•';

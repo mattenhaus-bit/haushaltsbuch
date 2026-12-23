@@ -15,11 +15,13 @@ import { PotSheet } from './PotSheet';
 import { removeImport, type ImportLogEntry } from '../import/apply';
 import { applyCategoryUpgrade, categoryUsage, deleteCategory, hasCategoryV2, planCategoryUpgrade, PROTECTED_CATEGORIES } from '../db/categories';
 import { useLiveQuery } from 'dexie-react-hooks';
+import { readSaveTime } from '../lib/saveTime';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
 const GROUPS: [CategoryGroup, string][] = [['expense', 'Ausgaben'], ['income', 'Einnahmen'], ['bill', 'Fixkosten-Bereiche']];
 
-export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
+export function More({ d, toast, startTour }: { d: AppData; toast: (m: string) => void; startTour: () => void }) {
+  const saveTime = readSaveTime();
   const [pot, setPot] = useState<Pot | 'new' | null>(null);
   const [showArchived, setShowArchived] = useState(false);
   const [acc, setAcc] = useState<Account | null>(null);
@@ -147,6 +149,7 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
           </div>
           <div className="card">
             <h2>Einstellungen</h2>
+            <button className="btn" style={{ marginBottom: 14 }} onClick={startTour}>Einführung ansehen</button>
             <Field label="Darstellung">
               <div className="seg">
                 {[['system', 'Automatisch'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([v, l]) => (
@@ -218,7 +221,7 @@ export function More({ d, toast }: { d: AppData; toast: (m: string) => void }) {
               </div>
             )}
           </div>
-          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.9</p>
+          <p className="small muted" style={{ textAlign: 'center' }}>Haushaltsbuch · Version 0.10{saveTime ? ` · Speichern: zuletzt ${saveTime.last} ms, höchstens ${saveTime.max} ms` : ''}</p>
         </div>
       </div>
 

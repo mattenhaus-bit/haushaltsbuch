@@ -9,6 +9,7 @@ import { useAppData } from './data';
 import { EntrySheet, type EntryMode } from './components/EntrySheet';
 import { Toast } from './components/ui';
 import { UpdateBar } from './components/UpdateBar';
+import { Tour, shouldOfferTour } from './components/Tour';
 import { startAutoSync } from './sync/controller';
 import { Overview } from './screens/Overview';
 import { Transactions } from './screens/Transactions';
@@ -47,6 +48,8 @@ export default function App() {
   const [entry, setEntry] = useState<EntryPreset | null>(null);
   const [editTx, setEditTx] = useState<Transaction | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [tour, setTour] = useState(false);
+  const [tourRun, setTourRun] = useState<string>(); // gesetzt, solange die Einführung in diesem Tab läuft
   const d = useAppData();
 
   useEffect(() => {
@@ -55,10 +58,12 @@ export default function App() {
       await seedIfEmpty();
       await repairCategoryRefs().catch(() => 0); // nach einer Kategorien-Umstellung auf einem anderen Gerät
       await loadPreviewData();
+      await A.clearAbandonedTours(); // Einführung wurde mittendrin geschlossen: Beispielbuchung entfernen
       await A.ensureMonth(currentMonth());
       // Speicher als „dauerhaft“ anfragen (verringert das Risiko, dass der Browser Daten löscht)
       try { await navigator.storage?.persist?.(); } catch { /* nicht unterstützt */ }
       setReady(true);
+      if (!import.meta.env.VITE_PREVIEW && (await shouldOfferTour())) setTour(true); // erster Start: Einführung anbieten
       if (!import.meta.env.VITE_PREVIEW) startAutoSync(); // Vorschau-Datei synchronisiert nie
     })();
   }, []);
@@ -81,6 +86,8 @@ export default function App() {
 
   const saved = useCallback((msg: string) => { setEntry(null); setEditTx(null); setToast(msg); }, []);
   const clearToast = useCallback(() => setToast(null), []);
+  const goHome = useCallback(() => { setScreen('overview'); setMonth(currentMonth()); setEditTx(null); }, []);
+  const endTour = useCallback(() => { setTour(false); setTourRun(undefined); setEntry(null); }, []);
 
   if (!ready || !d) return <div className="empty" style={{ paddingTop: 80 }}>Lade Haushaltsbuch …</div>;
 
@@ -89,11 +96,11 @@ export default function App() {
       <nav className="nav">
         <div className="brand"><i>€</i>Haushaltsbuch</div>
         {NAV.slice(0, 2).map(([s, Ic, l]) => (
-          <button key={s} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
+          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
         ))}
-        <button className="add" onClick={() => setEntry({ mode: 'expense' })} aria-label="Neue Buchung"><span className="plus"><IcPlus /></span></button>
+        <button className="add" data-tour="add" onClick={() => setEntry({ mode: 'expense' })} aria-label="Neue Buchung"><span className="plus"><IcPlus /></span></button>
         {NAV.slice(2).map(([s, Ic, l]) => (
-          <button key={s} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
+          <button key={s} data-tour={`nav-${s}`} className={screen === s ? 'active' : ''} onClick={() => setScreen(s)} aria-current={screen === s ? 'page' : undefined}><Ic /><span className="lbl">{l}</span></button>
         ))}
       </nav>
       <main className="main">
@@ -104,12 +111,13 @@ export default function App() {
         {screen === 'tx' && <Transactions d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'bills' && <Bills d={d} month={month} setMonth={setMonth} onEdit={setEditTx} />}
         {screen === 'year' && <Suspense fallback={<div className="empty">Lädt …</div>}><Year d={d} /></Suspense>}
-        {screen === 'more' && <More d={d} toast={setToast} />}
+        {screen === 'more' && <More d={d} toast={setToast} startTour={() => setTour(true)} />}
       </main>
-      {entry && <EntrySheet d={d} mode={entry.mode} preset={entry} onClose={() => setEntry(null)} onSaved={saved} />}
+      {entry && <EntrySheet d={d} mode={entry.mode} preset={entry} example={tourRun} onClose={() => setEntry(null)} onSaved={saved} />}
       {editTx && <EntrySheet d={d} edit={editTx} onClose={() => setEditTx(null)} onSaved={saved} />}
       {toast && <Toast text={toast} onDone={clearToast} />}
       <UpdateBar />
+      {tour && <Tour onEnd={endTour} onRun={setTourRun} goHome={goHome} />}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { rollupToMain, summarizeMonth, type MonthSummary } from '../lib/calc';
 import { currentMonth, dayLabel, monthShort, monthsOfYear, yearOf } from '../lib/dates';
 import { euro, euroShort, type Cents } from '../lib/money';
-import { catColor, catTint, type AppData } from '../data';
+import { catColor, catTint, txTitle, type AppData } from '../data';
 import { AreaLine, DonutLegend, HBars, Heatmap, StackedBars } from '../components/Charts';
 import { pressable } from '../components/ui';
 import { YearKpiSheet, type YearKpi } from './YearKpiSheet';
@@ -217,7 +217,7 @@ export function Year({ d }: { d: AppData }) {
               {bigOnes.map((t) => (
                 <div className="row" key={t.id}>
                   <span className="cico sm" style={{ background: catTint(catColor(d, t.categoryId)) }}>{d.catById.get(t.categoryId ?? '')?.icon ?? d.catById.get(d.catById.get(t.categoryId ?? '')?.parentId ?? '')?.icon ?? '•'}</span>
-                  <div className="grow"><div className="title">{t.merchant ?? t.text ?? d.catById.get(t.categoryId ?? '')?.name}</div><div className="sub">{dayLabel(t.date)}</div></div>
+                  <div className="grow"><div className="title">{txTitle(d, t)}</div><div className="sub">{dayLabel(t.date)}</div></div>
                   <span className="amt num">{euro(t.amount)}</span>
                 </div>
               ))}
